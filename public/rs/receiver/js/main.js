@@ -107,6 +107,7 @@ let localVideoTrack = null;
 let webcamStartPromise = null;
 let webcamCaptureGeneration = 0;
 let microphoneStartPromise = null;
+let microphonePermissionRequest = null;
 let microphoneCaptureGeneration = 0;
 let mouseSensitivity = readStoredMouseSensitivity();
 
@@ -229,11 +230,11 @@ if (videoSelect) {
 
 async function setup() {
   setUiState('ready');
+  void setupMicrophoneInput();
   const res = await getServerConfig();
   useWebSocket = res.useWebSocket;
   showWarningIfNeeded(res.startupMode);
   showCodecSelect();
-  await setupAudioInputSelect();
   await setupVideoInputSelect();
   restoreUsername();
   await setupAdmission();
@@ -1026,6 +1027,38 @@ function showCodecSelect() {
   codecPreferences.disabled = false;
 }
 
+async function requestMicrophonePermission() {
+  if (!navigator.mediaDevices?.getUserMedia) return;
+
+  let permission;
+  try {
+    permission = await navigator.permissions?.query({ name: 'microphone' });
+  } catch {
+    // Some browsers support capture but cannot query microphone permission.
+  }
+  if (permission && permission.state !== 'prompt') return;
+
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  stream.getTracks().forEach(track => track.stop());
+}
+
+async function setupMicrophoneInput() {
+  microphonePermissionRequest = requestMicrophonePermission();
+  try {
+    await microphonePermissionRequest;
+  } catch (error) {
+    console.debug('Microphone permission on page load:', error);
+  } finally {
+    microphonePermissionRequest = null;
+  }
+  // Permission can expose device names. Populate the picker without holding up Join.
+  try {
+    await setupAudioInputSelect();
+  } catch (error) {
+    console.warn('Could not list microphones:', error);
+  }
+}
+
 async function setupAudioInputSelect() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
     return;
@@ -1181,6 +1214,10 @@ async function startMicrophoneInternal(generation) {
 
   let capturedStream;
   try {
+    if (microphonePermissionRequest) {
+      await microphonePermissionRequest;
+      if (generation !== microphoneCaptureGeneration || !renderstreaming || !mayGoLive() || !micCheck?.checked || isTearingDown) return;
+    }
     capturedStream = await navigator.mediaDevices.getUserMedia(constraints);
   } catch (err) {
     if (generation !== microphoneCaptureGeneration) return;
