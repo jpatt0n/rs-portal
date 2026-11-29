@@ -230,50 +230,6 @@ body[data-state="waiting"] .status {
   border-color: rgba(73, 209, 125, 0.55);
 }
 
-.icon-button {
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: rgba(10, 12, 15, 0.7);
-  border-radius: 10px;
-  width: 36px;
-  height: 36px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  padding: 0;
-}
-
-.icon-button svg {
-  width: 18px;
-  height: 18px;
-  fill: #ffffff;
-}
-
-.settings-menu {
-  margin-top: 14px;
-  padding-top: 12px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.settings-menu[hidden] {
-  display: none;
-}
-
-.checkbox-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: rgba(255, 255, 255, 0.8);
-}
-
-.checkbox-row input {
-  accent-color: #4aa3ff;
-}
-
 .webcam-preview {
   position: relative;
   margin-top: 10px;
@@ -288,7 +244,7 @@ body[data-state="waiting"] .status {
 #webcamPreview {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
 }
 
@@ -454,8 +410,6 @@ body[data-state="waiting"] .status {
   color: #ffdede;
 }
 
-#connectedMediaSettings .mic-row { flex-wrap: wrap; }
-#connectedMediaSettings .mic-row select { min-width: 0; }
 #connectedMediaSettings .webcam-preview { max-height: 140px; }
 
 /* Held rather than chosen: the guest wants their mic on and the show has not let them in yet. */
@@ -469,15 +423,26 @@ body[data-state="waiting"] .status {
   pointer-events: auto;
   position: absolute;
   left: 50%;
-  bottom: 24px;
+  top: 14px;
   transform: translateX(-50%);
-  width: min(460px, calc(100vw - 36px));
-  padding: 12px 16px;
-  border: 1px solid rgba(255, 209, 139, 0.4);
-  border-radius: 12px;
-  background: rgba(28, 22, 10, 0.92);
+  width: min(560px, calc(100% - 24px));
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  overflow-wrap: anywhere;
+  padding: 10px 14px;
+  border: 1px solid rgba(255, 209, 139, 0.42);
+  border-radius: 10px;
+  background: rgba(20, 17, 11, 0.9);
   backdrop-filter: blur(10px);
   z-index: 5;
+}
+
+.green-room-copy {
+  min-width: 0;
+  flex: 1;
 }
 
 .green-room-banner.is-admitted {
@@ -638,10 +603,11 @@ body[data-state="waiting"] .status {
   }
 
   .green-room-banner {
+    top: 56px;
     left: 12px;
     right: 12px;
-    bottom: 64px;
     width: auto;
     transform: none;
+    flex-wrap: wrap;
   }
 }

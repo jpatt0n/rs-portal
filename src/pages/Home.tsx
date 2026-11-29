@@ -62,9 +62,11 @@ function Home() {
       <SpaceBackdrop />
 
       <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-6 pt-8">
-        <div className="text-xs uppercase tracking-[0.3em] text-white/40">
-          Rendered Senseless
-        </div>
+        <img
+          src="/assets/rendered-senseless-logo.png"
+          alt="Rendered Senseless"
+          className="h-auto w-44 sm:w-52 select-none"
+        />
       </header>
 
       <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-col gap-12 px-6 pb-20 pt-10">

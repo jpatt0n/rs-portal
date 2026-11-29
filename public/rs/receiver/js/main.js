@@ -3,7 +3,8 @@ import { createDisplayStringArray } from "../../js/stats.js";
 import { VideoPlayer } from "../../js/videoplayer.js";
 import { RenderStreaming } from "../../module/renderstreaming.js";
 import { Signaling, WebSocketSignaling } from "../../module/signaling.js";
-import { createRnnoiseProcessor } from "./rnnoise.js";
+import { attachLevelMeter, installMicPreview } from "./mic-check.js";
+import { createMicrophoneOutput } from "./microphone-output.js";
 import { installLatencyProbe } from "../../js/latencyprobe.js";
 import { configureVideoReceiver, getVideoJitterBufferTarget } from "../../js/receiverlatency.js";
 
@@ -22,14 +23,23 @@ let admissionIdentity = null;
 /** @type {string} */
 let admissionToken = '';
 
-const codecPreferences = document.getElementById('codecPreferences');
-const supportsSetCodecPreferences = window.RTCRtpTransceiver &&
-  'setCodecPreferences' in window.RTCRtpTransceiver.prototype;
 
 const statusDiv = document.getElementById('statusMessage');
 const greenRoomBanner = document.getElementById('greenRoomBanner');
 const greenRoomTitle = document.getElementById('greenRoomTitle');
 const greenRoomDetail = document.getElementById('greenRoomDetail');
+const waitingBriefingToggle = document.getElementById('waitingBriefingToggle');
+const waitingBriefing = document.getElementById('waitingBriefing');
+const waitingBriefingClose = document.getElementById('waitingBriefingClose');
+const briefingEpisodeTitle = document.getElementById('briefingEpisodeTitle');
+const briefingSceneMeta = document.getElementById('briefingSceneMeta');
+const briefingTabRoles = document.getElementById('briefingTabRoles');
+const briefingTabStory = document.getElementById('briefingTabStory');
+const briefingRolesPane = document.getElementById('briefingRolesPane');
+const briefingStoryPane = document.getElementById('briefingStoryPane');
+const briefingRoleChoices = document.getElementById('briefingRoleChoices');
+const briefingRoleContent = document.getElementById('briefingRoleContent');
+const briefingStoryContent = document.getElementById('briefingStoryContent');
 const micToggleButton = document.getElementById('micToggleButton');
 const statsDiv = document.getElementById('message');
 const statsPanel = document.getElementById('statsPanel');
@@ -39,8 +49,6 @@ const inputSettingsToggle = document.getElementById('inputSettingsToggle');
 const inputSettingsPanel = document.getElementById('inputSettingsPanel');
 const mouseSensitivityRange = document.getElementById('mouseSensitivityRange');
 const mouseSensitivityNumber = document.getElementById('mouseSensitivityNumber');
-const settingsToggle = document.getElementById('settingsToggle');
-const settingsMenu = document.getElementById('settingsMenu');
 const settingsPanel = document.getElementById('settingsPanel');
 const joinButton = document.getElementById('joinButton');
 const disconnectButton = document.getElementById('disconnectButton');
@@ -56,10 +64,70 @@ const webcamPreview = document.getElementById('webcamPreview');
 const webcamPreviewPlaceholder = document.getElementById('webcamPreviewPlaceholder');
 
 const playerDiv = document.getElementById('player');
-const lockMouseCheck = document.getElementById('lockMouseCheck');
 const usernameInput = document.getElementById('usernameInput');
 const micCheck = document.getElementById('micCheck');
 const audioSelect = document.querySelector('select#audioSource');
+const micGain = document.getElementById('micGain');
+const micGainValue = document.getElementById('micGainValue');
+const micLevel = document.getElementById('micLevel');
+const micLevelReadout = document.getElementById('micLevelReadout');
+const hearMic = document.getElementById('hearMic');
+const MIC_GAIN_STORAGE_KEY = 'lawgiven.micGain';
+const audioToolsSupported = typeof window.AudioContext === 'function';
+const micVolume = () => micGain && audioToolsSupported ? Number(micGain.value) / 100 : 1;
+let liveMicOutput = null;
+let stopLiveMicMeter = null;
+let waitingBriefingData = null;
+let waitingBriefingDismissed = false;
+let waitingBriefingTab = 'roles';
+let waitingBriefingRoleId = '';
+
+function restoreMicGain() {
+  if (!micGain) return;
+  try {
+    const raw = window.localStorage.getItem(MIC_GAIN_STORAGE_KEY);
+    if (raw !== null && raw !== '') {
+      const saved = Number(raw);
+      if (Number.isFinite(saved) && saved >= 0 && saved <= 200) {
+        micGain.value = String(Math.round(saved / 5) * 5);
+      }
+    }
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+  const label = micGain.value + '%';
+  if (micGainValue) micGainValue.value = label;
+  micGain.setAttribute('aria-valuetext', label);
+}
+
+restoreMicGain();
+
+const localMicPreview = hearMic && audioToolsSupported ? installMicPreview({
+  listen: hearMic,
+  meter: micLevel,
+  readout: micLevelReadout,
+  status: document.getElementById('micTestStatus'),
+  permissionRequest: () => microphonePermissionRequest,
+  openStream: openMicrophoneStream,
+  createOutput: buildMicrophoneOutput,
+}) : null;
+if (hearMic && !audioToolsSupported) {
+  micGain.disabled = true;
+  document.getElementById('micTestStatus').textContent = 'This browser does not support microphone testing or volume adjustment.';
+}
+micGain?.addEventListener('input', () => {
+  const volume = micVolume();
+  const label = micGain.value + '%';
+  if (micGainValue) micGainValue.value = label;
+  micGain.setAttribute('aria-valuetext', label);
+  try {
+    window.localStorage.setItem(MIC_GAIN_STORAGE_KEY, micGain.value);
+  } catch {
+    // Ignore storage errors in restricted contexts.
+  }
+  localMicPreview?.setVolume(volume);
+  liveMicOutput?.setVolume(volume);
+});
 const videoPlayer = new VideoPlayer();
 if (new URLSearchParams(window.location.search).has('latencyProbe')) {
   installLatencyProbe(videoPlayer, connectedTools,
@@ -90,8 +158,8 @@ let greenRoomBannerTimer = null;
  * members also observe the host's microphone permissions.
  */
 let isGreenRoomGuest = false;
-/** Whether the show has let this guest in. Unity is the only thing that sets it. */
-let greenRoomAdmitted = false;
+/** Unity's admission decision for this connection. Null until the first host state. */
+let greenRoomAdmitted = null;
 let hostMicrophoneAllowed = true;
 let microphoneHoldReason = '';
 let inputChannelOpenTimer = null;
@@ -135,12 +203,30 @@ if (disconnectButton) {
   disconnectButton.addEventListener('click', onClickDisconnectButton);
 }
 
-if (settingsToggle && settingsMenu) {
-  settingsToggle.addEventListener('click', () => {
-    const isOpen = !settingsMenu.hidden;
-    settingsMenu.hidden = isOpen;
-    settingsToggle.setAttribute('aria-expanded', (!isOpen).toString());
+if (waitingBriefingToggle) {
+  waitingBriefingToggle.addEventListener('click', () => {
+    if (!waitingBriefing) return;
+    const opening = waitingBriefing.hidden;
+    waitingBriefingDismissed = !opening;
+    waitingBriefing.hidden = !opening;
+    waitingBriefingToggle.setAttribute('aria-expanded', String(opening));
   });
+}
+
+if (waitingBriefingClose) {
+  waitingBriefingClose.addEventListener('click', () => {
+    waitingBriefingDismissed = true;
+    if (waitingBriefing) waitingBriefing.hidden = true;
+    waitingBriefingToggle?.setAttribute('aria-expanded', 'false');
+  });
+}
+
+briefingTabRoles?.addEventListener('click', () => setBriefingTab('roles'));
+briefingTabStory?.addEventListener('click', () => setBriefingTab('story'));
+for (const panel of [waitingBriefing, greenRoomBanner]) {
+  for (const evt of ['keydown', 'keyup', 'mousedown', 'pointerdown', 'wheel']) {
+    panel?.addEventListener(evt, event => event.stopPropagation());
+  }
 }
 
 if (statsToggle && statsPanel) {
@@ -181,7 +267,7 @@ if (mouseSensitivityNumber) {
   });
 }
 
-for (const control of [mouseSensitivityRange, mouseSensitivityNumber]) {
+for (const control of [mouseSensitivityRange, mouseSensitivityNumber, micGain]) {
   control?.addEventListener('keydown', event => event.stopPropagation());
   control?.addEventListener('keyup', event => event.stopPropagation());
 }
@@ -230,28 +316,41 @@ if (videoSelect) {
 
 async function setup() {
   setUiState('ready');
-  void setupMicrophoneInput();
-  const res = await getServerConfig();
+  const initialMicAccess = setupMicrophoneInput();
+  let res;
+  try {
+    res = await getServerConfig();
+  } catch {
+    disableAdmission(new Error('The studio is unavailable. Refresh to reconnect.'));
+    return;
+  }
   useWebSocket = res.useWebSocket;
   showWarningIfNeeded(res.startupMode);
-  showCodecSelect();
   await setupVideoInputSelect();
   restoreUsername();
   await setupAdmission();
+  void initialMicAccess.then(allowed => {
+    if (!canPreviewMic()) return;
+    if (allowed) void localMicPreview?.start();
+    else localMicPreview?.stop('Allow microphone access in your browser to see the level.');
+  });
   updateMicState();
   updateWebcamState();
   syncMouseSensitivityControls();
   videoPlayer.setMouseSensitivity(mouseSensitivity);
-  if (settingsMenu) {
-    settingsMenu.hidden = true;
-    if (settingsToggle) {
-      settingsToggle.setAttribute('aria-expanded', 'false');
-    }
-  }
+}
+
+function canPreviewMic() {
+  return admissionIdentity && micCheck?.checked && hearMic?.isConnected
+    && (document.body.dataset.state === 'ready' || document.body.dataset.state === 'disconnected');
 }
 
 function setUiState(state) {
   document.body.dataset.state = state;
+  if (canPreviewMic()) void localMicPreview?.start();
+  else if (admissionIdentity || !micCheck?.checked || (state !== 'ready' && state !== 'disconnected')) {
+    localMicPreview?.stop();
+  }
   const isConnected = state === 'connected';
   const showSettings = state === 'ready' || state === 'disconnected';
   // Move the same controls so capture choice and device selection have one owner across joining.
@@ -260,8 +359,12 @@ function setUiState(state) {
     mediaDestination.appendChild(mediaSettings);
   }
 
+  if (statusDiv && settingsPanel) {
+    const destination = showSettings ? settingsPanel.querySelector('.studio-actions') : settingsPanel.parentElement;
+    if (destination && statusDiv.parentElement !== destination) destination.appendChild(statusDiv);
+  }
   if (settingsPanel) {
-    settingsPanel.style.display = showSettings ? 'block' : 'none';
+    settingsPanel.style.display = showSettings ? '' : 'none';
   }
 
   if (connectedTools) {
@@ -343,7 +446,7 @@ function closeInputSettings() {
   inputSettingsToggle.setAttribute('aria-expanded', 'false');
 }
 
-function setStatusMessage(message, isHtml = false) {
+function setStatusMessage(message) {
   if (!statusDiv) {
     return;
   }
@@ -353,11 +456,7 @@ function setStatusMessage(message, isHtml = false) {
     return;
   }
   statusDiv.hidden = false;
-  if (isHtml) {
-    statusDiv.innerHTML = message;
-  } else {
-    statusDiv.textContent = message;
-  }
+  statusDiv.textContent = message;
 }
 
 function showWarningIfNeeded(startupMode) {
@@ -382,6 +481,7 @@ async function onClickJoinButton() {
   mediaReconnectAttempts = 0;
   setStatusMessage('');
 
+  setUiState('connecting');
   preparePlayerForJoin();
 
   try {
@@ -408,27 +508,19 @@ async function onClickJoinButton() {
     }
 
     setStatusMessage(isGreenRoomGuest ? 'Entering the green room...' : 'Connecting...');
-    setUiState('connecting');
     await setupRenderStreaming();
   } catch (error) {
     setUiState('ready');
     joinButton.disabled = false;
     if (admissionKind === 'guest') {
-      joinButton.textContent = 'Enter Green Room';
+      joinButton.textContent = 'Enter green room';
     }
     setStatusMessage(error instanceof Error ? error.message : String(error));
   }
 }
 
 function preparePlayerForJoin() {
-  if (settingsMenu) {
-    settingsMenu.hidden = true;
-    if (settingsToggle) {
-      settingsToggle.setAttribute('aria-expanded', 'false');
-    }
-  }
-
-  videoPlayer.createPlayer(playerDiv, lockMouseCheck);
+  videoPlayer.createPlayer(playerDiv);
   // Call play() while the Join click still carries browser user activation.
   // Waiting for loadedmetadata is too late for streams that include audio.
   videoPlayer.startPlayback();
@@ -442,8 +534,6 @@ async function onClickDisconnectButton() {
 }
 
 async function setupRenderStreaming() {
-  codecPreferences.disabled = true;
-
   if (!admissionToken || !admissionIdentity) {
     throw new Error('Admission was not completed.');
   }
@@ -456,7 +546,6 @@ async function setupRenderStreaming() {
   renderstreaming.onConnect = onConnect;
   renderstreaming.onDisconnect = onDisconnect;
   renderstreaming.onTrackEvent = onRemoteTrack;
-  renderstreaming.onGotOffer = setCodecPreferences;
 
   await renderstreaming.start();
   const connectionId = createConnectionId(admissionIdentity.username, admissionIdentity.profile);
@@ -527,21 +616,19 @@ async function teardownConnection(message, showReady = true) {
   stopWebcam();
   micTransceiver = null;
   webcamTransceiver = null;
-  if (supportsSetCodecPreferences) {
-    codecPreferences.disabled = false;
-  }
   // Admission does not survive the connection that carried it. A guest who reconnects arrives in
   // the green room again, which is also what Unity does with them.
-  greenRoomAdmitted = false;
+  greenRoomAdmitted = null;
   hostMicrophoneAllowed = true;
   microphoneHoldReason = '';
+  clearWaitingBriefing();
   updateGreenRoomBanner();
   updateMicState();
   if (showReady) {
     setUiState('ready');
     joinButton.disabled = admissionKind == null;
     if (admissionKind === 'guest') {
-      joinButton.textContent = 'Enter Green Room';
+      joinButton.textContent = 'Enter green room';
     }
   }
   isTearingDown = false;
@@ -576,7 +663,7 @@ function armMediaStartTimeout() {
       ? 'Waiting for the show to come up. You will be connected to the green room automatically.'
       : `Waiting for Unity video. Reconnecting (${mediaReconnectAttempts}/${MAX_MEDIA_RECONNECT_ATTEMPTS})...`);
     setUiState('connecting');
-    videoPlayer.createPlayer(playerDiv, lockMouseCheck);
+    videoPlayer.createPlayer(playerDiv);
     videoPlayer.startPlayback();
     await setupRenderStreaming();
   }, MEDIA_START_TIMEOUT_MS);
@@ -831,6 +918,7 @@ function createGreenRoomChannel() {
       return;
     }
     clearGreenRoomRecovery();
+    sendWebcamState();
   };
   const onInterrupted = () => {
     if (channel !== greenRoomChannel) {
@@ -877,6 +965,7 @@ function clearGreenRoomRecovery() {
 
 function resetGreenRoomChannel() {
   clearGreenRoomRecovery();
+  clearWaitingBriefing();
   const channel = greenRoomChannel;
   greenRoomChannel = null;
   if (channel && channel.readyState !== 'closed') {
@@ -896,10 +985,227 @@ function handleGreenRoomMessage(raw) {
     return;
   }
 
+  if (message.type === 'briefing') {
+    applyWaitingBriefing(message);
+    return;
+  }
+
   if (message.type === 'state') {
+    // The host has bound its receiver. Replay the switch even if our open event came first.
+    sendWebcamState();
     void applyGreenRoomAdmission(message.admitted === true,
       message.microphoneAllowed ?? message.admitted === true, message.microphoneHoldReason || '');
   }
+}
+
+function clearWaitingBriefing() {
+  waitingBriefingData = null;
+  waitingBriefingDismissed = false;
+  waitingBriefingRoleId = '';
+  if (waitingBriefingToggle) {
+    waitingBriefingToggle.hidden = true;
+    waitingBriefingToggle.setAttribute('aria-expanded', 'false');
+  }
+  if (waitingBriefing) {
+    waitingBriefing.hidden = true;
+  }
+}
+
+function setBriefingTab(tab) {
+  waitingBriefingTab = tab === 'story' ? 'story' : 'roles';
+  const showRoles = waitingBriefingTab === 'roles';
+  briefingTabRoles?.classList.toggle('is-active', showRoles);
+  briefingTabStory?.classList.toggle('is-active', !showRoles);
+  briefingTabRoles?.setAttribute('aria-selected', String(showRoles));
+  briefingTabStory?.setAttribute('aria-selected', String(!showRoles));
+  if (briefingRolesPane) briefingRolesPane.hidden = !showRoles;
+  if (briefingStoryPane) briefingStoryPane.hidden = showRoles;
+}
+
+function applyWaitingBriefing(message) {
+  if (!message || message.hasBriefing !== true || !Array.isArray(message.characters) || message.characters.length === 0) {
+    clearWaitingBriefing();
+    return;
+  }
+
+  const firstArrival = !waitingBriefingData;
+  waitingBriefingData = message;
+  const characters = message.characters;
+  if (!characters.some(c => (c.id || c.name) === waitingBriefingRoleId)) {
+    waitingBriefingRoleId = characters[0].id || characters[0].name || '';
+  }
+
+  if (briefingEpisodeTitle) {
+    briefingEpisodeTitle.textContent = message.episodeTitle || 'Current episode';
+  }
+  if (briefingSceneMeta) {
+    briefingSceneMeta.textContent = message.currentSceneNumber > 0 && message.totalScenes > 0
+      ? `Scene ${message.currentSceneNumber} of ${message.totalScenes}`
+      : '';
+  }
+  if (briefingTabRoles) {
+    briefingTabRoles.textContent = characters.length > 1
+      ? `Your roles (${characters.length})`
+      : 'Your character';
+  }
+  if (waitingBriefingToggle) {
+    waitingBriefingToggle.hidden = false;
+    waitingBriefingToggle.textContent = characters.length > 1
+      ? `Story & ${characters.length} roles`
+      : 'Story & character';
+  }
+
+  renderBriefingRoles();
+  renderBriefingStory();
+  setBriefingTab(waitingBriefingTab);
+
+  if (firstArrival && !waitingBriefingDismissed && waitingBriefing) {
+    waitingBriefing.hidden = false;
+    waitingBriefingToggle?.setAttribute('aria-expanded', 'true');
+  }
+}
+
+function renderBriefingRoles() {
+  if (!waitingBriefingData || !briefingRoleContent) return;
+  const characters = waitingBriefingData.characters || [];
+  if (briefingRoleChoices) {
+    briefingRoleChoices.innerHTML = '';
+    briefingRoleChoices.hidden = characters.length <= 1;
+    if (characters.length > 1) {
+      for (const character of characters) {
+        const key = character.id || character.name || '';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'briefing-role-pill' + (key === waitingBriefingRoleId ? ' is-active' : '');
+        button.textContent = character.name || 'Character';
+        if (character.scenes) {
+          const meta = document.createElement('span');
+          meta.textContent = `· ${character.scenes}`;
+          button.appendChild(meta);
+        }
+        button.addEventListener('click', () => {
+          waitingBriefingRoleId = key;
+          renderBriefingRoles();
+        });
+        briefingRoleChoices.appendChild(button);
+      }
+    }
+  }
+
+  const active = characters.find(c => (c.id || c.name) === waitingBriefingRoleId) || characters[0];
+  briefingRoleContent.innerHTML = '';
+  if (!active) return;
+
+  const header = document.createElement('div');
+  header.className = 'briefing-role-header';
+  const nameEl = document.createElement('h3');
+  nameEl.textContent = active.name || 'Character';
+  header.appendChild(nameEl);
+  const subParts = [active.role, active.scenes].filter(Boolean);
+  if (subParts.length > 0) {
+    const subEl = document.createElement('div');
+    subEl.className = 'briefing-role-sub';
+    subEl.textContent = subParts.join(' · ');
+    header.appendChild(subEl);
+  }
+  briefingRoleContent.appendChild(header);
+
+  if (active.tonightGoal) {
+    const goal = document.createElement('div');
+    goal.className = 'briefing-goal';
+    const h = document.createElement('h4');
+    h.textContent = "Tonight's goal";
+    const p = document.createElement('p');
+    p.textContent = active.tonightGoal;
+    goal.append(h, p);
+    briefingRoleContent.appendChild(goal);
+  }
+
+  appendBriefingSection(briefingRoleContent, 'Who you are', active.whoYouAre, false);
+  appendBriefingSection(briefingRoleContent, 'What you want', active.whatYouWant, false);
+  appendBriefingSection(briefingRoleContent, 'How you act', active.howYouAct, true);
+  appendBriefingSection(briefingRoleContent, 'How you speak', active.howYouSpeak, false);
+  appendBriefingSection(briefingRoleContent, 'Always', active.always, true);
+  appendBriefingSection(briefingRoleContent, 'Never', active.never, true);
+}
+
+function renderBriefingStory() {
+  if (!waitingBriefingData || !briefingStoryContent) return;
+  briefingStoryContent.innerHTML = '';
+  if (waitingBriefingData.currentBeat) {
+    const nowBox = document.createElement('div');
+    nowBox.className = 'briefing-goal';
+    const h = document.createElement('h4');
+    h.textContent = waitingBriefingData.currentSceneNumber > 0
+      ? `Live now · Scene ${waitingBriefingData.currentSceneNumber}`
+      : 'Live now';
+    const p = document.createElement('p');
+    p.textContent = waitingBriefingData.currentBeat;
+    nowBox.append(h, p);
+    briefingStoryContent.appendChild(nowBox);
+  }
+
+  appendBriefingSection(briefingStoryContent, 'Up next', waitingBriefingData.nextBeat, false);
+  appendBriefingSection(briefingStoryContent, 'Story overview', waitingBriefingData.summary, false);
+
+  const scenes = waitingBriefingData.scenes || [];
+  if (scenes.length > 0) {
+    const section = document.createElement('div');
+    section.className = 'briefing-section';
+    const h = document.createElement('h4');
+    h.textContent = 'Scenes';
+    const list = document.createElement('ol');
+    list.className = 'briefing-scenes';
+    for (const scene of scenes) {
+      const li = document.createElement('li');
+      li.className = 'briefing-scene-item'
+        + (scene.current ? ' is-current' : '')
+        + (scene.yours ? ' is-yours' : '');
+      const head = document.createElement('div');
+      head.className = 'briefing-scene-head';
+      const title = document.createElement('span');
+      title.textContent = `Scene ${scene.number}` + (scene.current ? ' · Live' : '');
+      head.appendChild(title);
+      if (scene.yours) {
+        const badge = document.createElement('span');
+        badge.className = 'briefing-scene-note';
+        badge.textContent = 'Your scene';
+        head.appendChild(badge);
+      }
+      const desc = document.createElement('div');
+      desc.textContent = scene.description || '';
+      li.append(head, desc);
+      list.appendChild(li);
+    }
+    section.append(h, list);
+    briefingStoryContent.appendChild(section);
+  }
+}
+
+function appendBriefingSection(container, title, text, bulleted) {
+  const cleaned = (text || '').trim();
+  if (!cleaned) return;
+  const section = document.createElement('div');
+  section.className = 'briefing-section';
+  const heading = document.createElement('h4');
+  heading.textContent = title;
+  section.appendChild(heading);
+
+  const lines = cleaned.split(/\r?\n/).map(line => line.replace(/^[-•*]\s*/, '').trim()).filter(Boolean);
+  if (bulleted && lines.length > 1) {
+    const ul = document.createElement('ul');
+    for (const line of lines) {
+      const li = document.createElement('li');
+      li.textContent = line;
+      ul.appendChild(li);
+    }
+    section.appendChild(ul);
+  } else {
+    const p = document.createElement('p');
+    p.textContent = lines.join('\n');
+    section.appendChild(p);
+  }
+  container.appendChild(section);
 }
 
 /**
@@ -911,6 +1217,7 @@ async function applyGreenRoomAdmission(admitted, microphoneAllowed = admitted, h
   greenRoomAdmitted = admitted;
   hostMicrophoneAllowed = microphoneAllowed;
   microphoneHoldReason = holdReason;
+  if (admitted) clearWaitingBriefing();
   updateGreenRoomBanner();
   updateMicState();
 
@@ -950,7 +1257,7 @@ function updateGreenRoomBanner() {
       : 'You can still hear the show. A manager can release your mic; your own mute setting is preserved.';
     return;
   }
-  if (!isGreenRoomGuest) {
+  if (!isGreenRoomGuest && greenRoomAdmitted !== false) {
     greenRoomBanner.hidden = true;
     return;
   }
@@ -985,48 +1292,6 @@ function updateGreenRoomBanner() {
   }, GREEN_ROOM_ADMITTED_BANNER_MS);
 }
 
-function setCodecPreferences() {
-  /** @type {RTCRtpCodecCapability[] | null} */
-  let selectedCodecs = null;
-  if (supportsSetCodecPreferences) {
-    const preferredCodec = codecPreferences.options[codecPreferences.selectedIndex];
-    if (preferredCodec.value !== '') {
-      const [mimeType, sdpFmtpLine] = preferredCodec.value.split(' ');
-      const { codecs } = RTCRtpSender.getCapabilities('video');
-      const selectedCodecIndex = codecs.findIndex(c => c.mimeType === mimeType && c.sdpFmtpLine === sdpFmtpLine);
-      const selectCodec = codecs[selectedCodecIndex];
-      selectedCodecs = [selectCodec];
-    }
-  }
-
-  if (selectedCodecs == null) {
-    return;
-  }
-  const transceivers = renderstreaming.getTransceivers().filter(t => t.receiver.track.kind == "video");
-  if (transceivers && transceivers.length > 0) {
-    transceivers.forEach(t => t.setCodecPreferences(selectedCodecs));
-  }
-}
-
-function showCodecSelect() {
-  if (!supportsSetCodecPreferences) {
-    setStatusMessage('Current Browser does not support <a href="https://developer.mozilla.org/en-US/docs/Web/API/RTCRtpTransceiver/setCodecPreferences">RTCRtpTransceiver.setCodecPreferences</a>.', true);
-    return;
-  }
-
-  const codecs = RTCRtpSender.getCapabilities('video').codecs;
-  codecs.forEach(codec => {
-    if (['video/red', 'video/ulpfec', 'video/rtx'].includes(codec.mimeType)) {
-      return;
-    }
-    const option = document.createElement('option');
-    option.value = (codec.mimeType + ' ' + (codec.sdpFmtpLine || '')).trim();
-    option.innerText = option.value;
-    codecPreferences.appendChild(option);
-  });
-  codecPreferences.disabled = false;
-}
-
 async function requestMicrophonePermission() {
   if (!navigator.mediaDevices?.getUserMedia) return;
 
@@ -1036,16 +1301,18 @@ async function requestMicrophonePermission() {
   } catch {
     // Some browsers support capture but cannot query microphone permission.
   }
-  if (permission && permission.state !== 'prompt') return;
+  if (permission && permission.state !== 'prompt') return permission.state === 'granted';
 
   const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   stream.getTracks().forEach(track => track.stop());
+  return true;
 }
 
 async function setupMicrophoneInput() {
   microphonePermissionRequest = requestMicrophonePermission();
+  let allowed = false;
   try {
-    await microphonePermissionRequest;
+    allowed = await microphonePermissionRequest;
   } catch (error) {
     console.debug('Microphone permission on page load:', error);
   } finally {
@@ -1057,6 +1324,7 @@ async function setupMicrophoneInput() {
   } catch (error) {
     console.warn('Could not list microphones:', error);
   }
+  return allowed;
 }
 
 async function setupAudioInputSelect() {
@@ -1068,6 +1336,7 @@ async function setupAudioInputSelect() {
   }
 
   const deviceInfos = await navigator.mediaDevices.enumerateDevices();
+  const selected = audioSelect.value;
   audioSelect.innerHTML = '';
 
   for (let i = 0; i !== deviceInfos.length; ++i) {
@@ -1076,9 +1345,11 @@ async function setupAudioInputSelect() {
       const option = document.createElement('option');
       option.value = deviceInfo.deviceId;
       option.text = deviceInfo.label || `mic ${audioSelect.length + 1}`;
+      option.selected = !!selected && selected === option.value;
       audioSelect.appendChild(option);
     }
   }
+  if (!audioSelect.length) audioSelect.add(new Option('Default microphone', ''));
 }
 
 async function setupVideoInputSelect() {
@@ -1101,6 +1372,7 @@ async function setupVideoInputSelect() {
       videoSelect.appendChild(option);
     }
   }
+  if (!videoSelect.length) videoSelect.add(new Option('Default camera', ''));
 }
 
 function updateWebcamState() {
@@ -1127,53 +1399,18 @@ function updateWebcamState() {
   if (webcamPreview && webcamPreviewPlaceholder) {
     const wrapper = webcamPreview.closest('.webcam-preview');
     if (wrapper) {
-      wrapper.classList.toggle('is-active', !!(webcamCheck && webcamCheck.checked && localVideoTrack));
+      const active = !!(webcamCheck?.checked && localVideoTrack);
+      wrapper.classList.toggle('is-active', active);
+      wrapper.querySelector('.preview-state').textContent = active ? 'Camera on' : 'Camera off';
     }
   }
 }
 
-let localAudioStream = null;
 let localAudioRawStream = null;
 let localAudioTrack = null;
-let rnnoiseProcessor = null;
 
-async function fallbackToRawMicrophoneTrack(reason, generation) {
-  if (generation !== microphoneCaptureGeneration || !localAudioRawStream) {
-    return;
-  }
-
-  const rawTrack = localAudioRawStream.getAudioTracks()[0];
-  if (!rawTrack || rawTrack.readyState !== 'live') {
-    return;
-  }
-
-  const activeProcessor = rnnoiseProcessor;
-  rnnoiseProcessor = null;
-  if (activeProcessor) {
-    await activeProcessor.close({ stopInputTrack: false }).catch(() => {});
-  }
-
-  // Closing AudioContext is asynchronous. A hold, disconnect, or device change
-  // may have retired this capture while it was closing.
-  if (generation !== microphoneCaptureGeneration || rawTrack.readyState !== 'live') return;
-  localAudioTrack = rawTrack;
-  localAudioStream = localAudioRawStream;
-  localAudioTrack.enabled = micCheck ? micCheck.checked : true;
-
-  try {
-    await ensureMicrophoneTrackAttached();
-  } catch (err) {
-    if (generation !== microphoneCaptureGeneration) return;
-    setStatusMessage(`Microphone send error: ${err.message || err}`);
-    micCheck.checked = false;
-    updateMicState();
-    stopMicrophone();
-    return;
-  }
-
-  if (generation !== microphoneCaptureGeneration) return;
-  console.warn('[RNNoise] Falling back to direct microphone track:', reason);
-  setStatusMessage('RNNoise fallback active: using direct microphone audio.');
+function buildMicrophoneOutput(stream, onFallback) {
+  return createMicrophoneOutput(stream, getRNNoiseConfiguration(), micVolume(), onFallback);
 }
 
 async function startMicrophone() {
@@ -1184,6 +1421,21 @@ async function startMicrophone() {
   finally { if (microphoneStartPromise === pending) microphoneStartPromise = null; }
 }
 
+function openMicrophoneStream() {
+  const supported = navigator.mediaDevices?.getSupportedConstraints?.() ?? {};
+  return navigator.mediaDevices.getUserMedia({
+    audio: {
+      deviceId: audioSelect && audioSelect.value ? { exact: audioSelect.value } : undefined,
+      echoCancellation: supported.echoCancellation ? true : undefined,
+      noiseSuppression: supported.noiseSuppression ? !getRNNoiseConfiguration().enabled : undefined,
+      autoGainControl: supported.autoGainControl ? false : undefined,
+      channelCount: supported.channelCount ? 1 : undefined,
+      sampleRate: supported.sampleRate ? 48000 : undefined,
+      sampleSize: supported.sampleSize ? 16 : undefined
+    }
+  });
+}
+
 async function startMicrophoneInternal(generation) {
   if (!renderstreaming || !mayGoLive() || !micCheck?.checked || isTearingDown) {
     return;
@@ -1191,26 +1443,10 @@ async function startMicrophoneInternal(generation) {
 
   if (localAudioTrack && localAudioTrack.readyState === 'live') {
     localAudioTrack.enabled = true;
-    if (rnnoiseProcessor) {
-      rnnoiseProcessor.setEnabled(true);
-    }
+    localAudioRawStream.getAudioTracks()[0].enabled = true;
     await ensureMicrophoneTrackAttached();
     return;
   }
-
-  const rnnoiseConfig = getRNNoiseConfiguration();
-  const supported = navigator.mediaDevices?.getSupportedConstraints?.() ?? {};
-  const constraints = {
-    audio: {
-      deviceId: audioSelect && audioSelect.value ? { exact: audioSelect.value } : undefined,
-      echoCancellation: supported.echoCancellation ? true : undefined,
-      noiseSuppression: supported.noiseSuppression ? (rnnoiseConfig.enabled ? false : true) : undefined,
-      autoGainControl: supported.autoGainControl ? false : undefined,
-      channelCount: supported.channelCount ? 1 : undefined,
-      sampleRate: supported.sampleRate ? 48000 : undefined,
-      sampleSize: supported.sampleSize ? 16 : undefined
-    }
-  };
 
   let capturedStream;
   try {
@@ -1218,7 +1454,7 @@ async function startMicrophoneInternal(generation) {
       await microphonePermissionRequest;
       if (generation !== microphoneCaptureGeneration || !renderstreaming || !mayGoLive() || !micCheck?.checked || isTearingDown) return;
     }
-    capturedStream = await navigator.mediaDevices.getUserMedia(constraints);
+    capturedStream = await openMicrophoneStream();
   } catch (err) {
     if (generation !== microphoneCaptureGeneration) return;
     setStatusMessage(`Microphone error: ${err.message || err}`);
@@ -1238,35 +1474,24 @@ async function startMicrophoneInternal(generation) {
     return;
   }
 
-  localAudioTrack = rawTrack;
-  localAudioStream = localAudioRawStream;
-
-  if (rnnoiseConfig.enabled) {
-    try {
-      const processor = await createRnnoiseProcessor(capturedStream, rnnoiseConfig);
-      if (generation !== microphoneCaptureGeneration || !mayGoLive() || !micCheck?.checked || isTearingDown) {
-        await processor.close();
+  try {
+    if (audioToolsSupported) {
+      liveMicOutput = buildMicrophoneOutput(capturedStream, error => {
+        console.warn('[RNNoise] Using direct microphone audio:', error);
+        setStatusMessage('RNNoise fallback active: using direct microphone audio.');
+      });
+      await liveMicOutput.start();
+      if (generation !== microphoneCaptureGeneration) return;
+      if (!micCheck.checked || !mayGoLive() || isTearingDown) {
+        stopMicrophone();
         return;
       }
-      rnnoiseProcessor = processor;
-      rnnoiseProcessor.setOnError((error) => {
-        void fallbackToRawMicrophoneTrack(error, generation);
-      });
-      localAudioTrack = rnnoiseProcessor.getTrack();
-      localAudioStream = new MediaStream([localAudioTrack]);
-    } catch (err) {
-      if (generation !== microphoneCaptureGeneration) return;
-      await fallbackToRawMicrophoneTrack(err, generation);
+      localAudioTrack = liveMicOutput.stream.getAudioTracks()[0];
+      stopLiveMicMeter?.();
+      stopLiveMicMeter = attachLevelMeter(liveMicOutput.signal, liveMicOutput.context, micLevel, micLevelReadout);
+    } else {
+      localAudioTrack = rawTrack;
     }
-  }
-
-  if (generation !== microphoneCaptureGeneration) return;
-  if (!localAudioTrack) {
-    stopMicrophone();
-    return;
-  }
-
-  try {
     await ensureMicrophoneTrackAttached();
   } catch (err) {
     if (generation !== microphoneCaptureGeneration) return;
@@ -1295,22 +1520,15 @@ function stopMicrophone() {
     micTransceiver.sender.replaceTrack(null).catch(() => {});
   }
 
-  if (rnnoiseProcessor) {
-    void rnnoiseProcessor.close();
-    rnnoiseProcessor = null;
-  }
-
-  if (localAudioTrack) {
-    localAudioTrack.stop();
-    localAudioTrack = null;
-  }
-
+  stopLiveMicMeter?.();
+  stopLiveMicMeter = null;
+  liveMicOutput?.close();
+  liveMicOutput = null;
+  localAudioTrack = null;
   if (localAudioRawStream) {
     localAudioRawStream.getTracks().forEach(track => track.stop());
     localAudioRawStream = null;
   }
-
-  localAudioStream = null;
 }
 
 function updateMicState() {
@@ -1320,7 +1538,7 @@ function updateMicState() {
   if (micStateLabel && micCheck) {
     micStateLabel.textContent = wanted
       ? (live ? 'Enabled' : microphoneHoldReason === 'story' ? 'Held · off scene'
-        : microphoneHoldReason === 'host' ? 'Muted by host' : 'Enabled once you are brought in')
+        : microphoneHoldReason === 'host' ? 'Muted by host' : 'On when admitted')
       : 'Disabled';
   }
   if (audioSelect) {
@@ -1354,7 +1572,7 @@ function updateMicState() {
  * in the green room - not a mute, but a microphone that was never opened.
  */
 function mayGoLive() {
-  return (!isGreenRoomGuest || greenRoomAdmitted) && hostMicrophoneAllowed;
+  return (greenRoomAdmitted ?? !isGreenRoomGuest) && hostMicrophoneAllowed;
 }
 
 /**
@@ -1366,6 +1584,7 @@ async function setMicEnabled(enabled) {
     return;
   }
 
+  if (!enabled) localMicPreview?.stop();
   micCheck.checked = enabled;
   updateMicState();
 
@@ -1378,11 +1597,11 @@ async function setMicEnabled(enabled) {
     return;
   }
 
-  if (localAudioTrack) {
+  if (microphoneStartPromise && !localAudioTrack) {
+    stopMicrophone();
+  } else if (localAudioTrack) {
     localAudioTrack.enabled = false;
-    if (rnnoiseProcessor) {
-      rnnoiseProcessor.setEnabled(false);
-    }
+    localAudioRawStream.getAudioTracks()[0].enabled = false;
   }
 }
 
@@ -1444,6 +1663,9 @@ async function startWebcamInternal(generation) {
   }
 
   const capturedTrack = localVideoTrack;
+  capturedTrack.addEventListener?.('ended', () => {
+    if (localVideoTrack === capturedTrack) void setWebcamEnabled(false);
+  }, { once: true });
   await requestHighestWebcamResolution(capturedTrack);
   if (localVideoTrack !== capturedTrack || !webcamCheck?.checked || isTearingDown) return;
   capturedTrack.contentHint = 'detail';
@@ -1540,8 +1762,19 @@ async function ensureWebcamTrackAttached() {
   }
 
   prepareMediaSenders();
-  await webcamTransceiver.sender.replaceTrack(localVideoTrack);
-  await configureWebcamSender(webcamTransceiver.sender);
+  const sender = webcamTransceiver.sender;
+  const track = localVideoTrack;
+  await sender.replaceTrack(track);
+  if (track !== localVideoTrack || sender !== webcamTransceiver?.sender) return;
+  sendWebcamState();
+  await configureWebcamSender(sender);
+}
+
+function sendWebcamState() {
+  if (greenRoomChannel?.readyState !== 'open') return;
+  const sending = webcamCheck?.checked && localVideoTrack?.readyState === 'live'
+    && webcamTransceiver?.sender.track === localVideoTrack;
+  greenRoomChannel.send(sending ? 'webcam-on' : 'webcam-off');
 }
 
 function stopWebcam() {
@@ -1551,6 +1784,7 @@ function stopWebcam() {
     localVideoTrack.stop();
     localVideoTrack = null;
   }
+  sendWebcamState();
   if (webcamTransceiver && webcamTransceiver.sender) {
     webcamTransceiver.sender.replaceTrack(null).catch(() => {});
   }
@@ -1564,6 +1798,7 @@ function stopWebcam() {
 if (micCheck) {
   micCheck.addEventListener('change', async () => {
     await setMicEnabled(micCheck.checked);
+    if (canPreviewMic()) void localMicPreview?.start();
   });
 }
 
@@ -1575,6 +1810,8 @@ if (micToggleButton) {
 
 if (audioSelect) {
   audioSelect.addEventListener('change', async () => {
+    localMicPreview?.stop();
+    if (canPreviewMic()) void localMicPreview?.start();
     // Retire the old device even while muted; unmuting must use the newly selected input.
     stopMicrophone();
     if (micCheck?.checked && mayGoLive()) {
@@ -1635,7 +1872,7 @@ async function setupAdmission() {
       // Apply the pass's initial choice once; join/reconnect keeps the user's later toggle.
       await setMicEnabled(result.identity.microphoneEnabledByDefault !== false);
       joinButton.disabled = false;
-      setStatusMessage('Cast pass recognized. You can change the username for testing.');
+      setStatusMessage('');
     } catch (error) {
       disableAdmission(error);
     }
@@ -1644,7 +1881,7 @@ async function setupAdmission() {
     isGreenRoomGuest = true;
     admissionKey = params.get('guest') || '';
     usernameInput.readOnly = true;
-    joinButton.textContent = 'Enter Green Room';
+    joinButton.textContent = 'Enter green room';
     try {
       const result = await admissionFetch('/admission/guest/preview', {
         method: 'POST',
@@ -1654,9 +1891,7 @@ async function setupAdmission() {
       usernameInput.value = sanitizeUsername(result.identity.username);
       joinButton.disabled = false;
       setStatusMessage(
-        'Check your microphone or webcam, then enter the green room. '
-        + 'You will be able to see and hear the show while you wait, but your microphone stays off '
-        + 'until a cast member brings you in.');
+        'You can watch from the green room. Your microphone stays off air until a cast member brings you in.');
     } catch (error) {
       disableAdmission(error);
     }

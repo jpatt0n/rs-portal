@@ -1,11 +1,16 @@
 <!DOCTYPE HTML>
-<html>
+<html lang="en">
 <head>
   <meta http-equiv="Content-Type" content="text/html; charset=UTF-8">
   <link rel="icon" href="images/favicon.ico" type="image/x-icon">
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&display=swap" />
   <link rel="stylesheet" href="css/main.css" />
   <link rel="stylesheet" href="receiver/css/style.css" />
-  <title>Lawgiven</title>
+  <link rel="stylesheet" href="receiver/css/studio.css" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Rendered Senseless | Join</title>
 </head>
 
 <body class="rs-app" data-state="ready">
@@ -15,66 +20,83 @@
     <div id="player">
       <div id="overlay">
         <div id="settingsPanel" class="panel">
-          <div class="panel-header">
-            <div class="panel-title">Join Session</div>
-            <button id="settingsToggle" class="icon-button" type="button" aria-expanded="false" aria-controls="settingsMenu" title="Settings">
-              <svg height="512" viewBox="0 0 32 32" width="512" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
-                <g>
-                  <path d="m29.21 11.84a3.92 3.92 0 0 1 -3.09-5.3 1.84 1.84 0 0 0 -.55-2.07 14.75 14.75 0 0 0 -4.4-2.55 1.85 1.85 0 0 0 -2.09.58 3.91 3.91 0 0 1 -6.16 0 1.85 1.85 0 0 0 -2.09-.58 14.82 14.82 0 0 0 -4.1 2.3 1.86 1.86 0 0 0 -.58 2.13 3.9 3.9 0 0 1 -3.25 5.36 1.85 1.85 0 0 0 -1.62 1.49 14.14 14.14 0 0 0 -.28 2.8 14.32 14.32 0 0 0 .19 2.35 1.85 1.85 0 0 0 1.63 1.55 3.9 3.9 0 0 1 3.18 5.51 1.82 1.82 0 0 0 .51 2.18 14.86 14.86 0 0 0 4.36 2.51 2 2 0 0 0 .63.11 1.84 1.84 0 0 0 1.5-.78 3.87 3.87 0 0 1 3.2-1.68 3.92 3.92 0 0 1 3.14 1.58 1.84 1.84 0 0 0 2.16.61 15 15 0 0 0 4-2.39 1.85 1.85 0 0 0 .54-2.11 3.9 3.9 0 0 1 3.13-5.39 1.85 1.85 0 0 0 1.57-1.52 14.5 14.5 0 0 0 .26-2.53 14.35 14.35 0 0 0 -.25-2.67 1.83 1.83 0 0 0 -1.54-1.49zm-8.21 4.16a5 5 0 1 1 -5-5 5 5 0 0 1 5 5z"></path>
-                </g>
-              </svg>
-            </button>
-          </div>
+          <main class="studio-stage">
+            <header class="studio-mast">
+              <img class="studio-wordmark" src="receiver/images/wordmark.png" alt="Rendered Senseless" width="660" height="187" />
+            </header>
 
-          <div class="field">
-            <label for="usernameInput">Username</label>
-            <input id="usernameInput" autocomplete="off" placeholder="guest" />
-          </div>
+            <div class="studio-layout">
+              <div class="studio-heading">
+                <h1>Join the show<span aria-hidden="true">.</span></h1>
+              </div>
 
-          <div id="joinMediaSettings"><div id="mediaSettings">
-          <div class="field">
-            <label for="audioSource">Microphone</label>
-            <div class="mic-row">
-              <label class="toggle">
-                <input type="checkbox" id="micCheck" autocomplete="off" checked />
-                <span id="micStateLabel">Enabled</span>
-              </label>
-              <select id="audioSource" autocomplete="off"></select>
-            </div>
-          </div>
+              <div class="field studio-name">
+                <label for="usernameInput">Username</label>
+                <input id="usernameInput" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Your username" />
+              </div>
 
-          <div class="field">
-            <label for="webcamCheck">Use webcam</label>
-            <div class="mic-row">
-              <label class="toggle">
-                <input type="checkbox" id="webcamCheck" autocomplete="off" />
-                <span id="webcamStateLabel">Disabled</span>
-              </label>
-              <select id="videoSource" autocomplete="off"></select>
-            </div>
-            <div class="webcam-preview" aria-live="polite">
-              <video id="webcamPreview" muted playsinline></video>
-              <div id="webcamPreviewPlaceholder" class="webcam-preview__placeholder">
-                Webcam preview is off
+              <div id="joinMediaSettings"><div id="mediaSettings">
+                <section class="device-section mic-section" aria-labelledby="micHeading">
+                  <div class="device-heading">
+                    <h2 id="micHeading"><label for="audioSource">Microphone</label></h2>
+                    <label class="toggle switch-toggle">
+                      <input type="checkbox" id="micCheck" aria-label="Enable microphone" autocomplete="off" checked />
+                      <span class="switch-track" aria-hidden="true"></span>
+                      <span id="micStateLabel">Enabled</span>
+                    </label>
+                  </div>
+                  <select id="audioSource" autocomplete="off"><option value="">Default microphone</option></select>
+                  <div class="sound-check">
+                    <div class="meter-row">
+                      <span id="micLevelLabel">Input level</span>
+                      <div id="micLevel" role="meter" aria-labelledby="micLevelLabel" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60" aria-valuetext="Idle" data-zone="idle">
+                        <span class="meter-fill"></span>
+                        <span class="meter-peak"></span>
+                      </div>
+                      <output id="micLevelReadout" class="meter-readout">Idle</output>
+                    </div>
+                    <div class="gain-row">
+                      <label for="micGain">Input volume</label>
+                      <input id="micGain" aria-valuetext="100%" type="range" min="0" max="200" step="5" value="100" />
+                      <output id="micGainValue" for="micGain">100%</output>
+                    </div>
+                    <div class="test-actions">
+                      <button type="button" id="hearMic" aria-pressed="false" disabled>Hear myself</button>
+                      <span id="micTestStatus" role="status">Checking microphone access...</span>
+                    </div>
+                  </div>
+                </section>
+
+                <section class="device-section camera-section" aria-labelledby="cameraHeading">
+                  <div class="device-heading">
+                    <h2 id="cameraHeading"><label for="videoSource">Camera</label></h2>
+                    <label class="toggle switch-toggle">
+                      <input type="checkbox" id="webcamCheck" aria-label="Enable camera" autocomplete="off" />
+                      <span class="switch-track" aria-hidden="true"></span>
+                      <span id="webcamStateLabel">Disabled</span>
+                    </label>
+                  </div>
+                  <select id="videoSource" autocomplete="off"><option value="">Default camera</option></select>
+                </section>
+
+                <div class="webcam-preview" aria-label="Camera preview">
+                  <video id="webcamPreview" muted playsinline></video>
+                  <div id="webcamPreviewPlaceholder" class="webcam-preview__placeholder">
+                    <img class="placeholder-hostbot" src="receiver/images/hostbot.webp" alt="" aria-hidden="true" />
+                    <span class="placeholder-caption">Camera on standby</span>
+                  </div>
+                  <div class="preview-caption">
+                    <span>Camera monitor</span>
+                    <span class="preview-state">Camera off</span>
+                  </div>
+                </div>
+              </div></div>
+
+              <div class="studio-actions">
+                <button id="joinButton" type="button" disabled>Join session</button>
               </div>
             </div>
-          </div>
-
-          </div></div>
-          <button id="joinButton" type="button">Join</button>
-
-          <div id="settingsMenu" class="settings-menu" hidden>
-            <div class="field compact">
-              <label for="codecPreferences">Codec preferences</label>
-              <select id="codecPreferences" autocomplete="off" disabled>
-                <option selected value="">Default</option>
-              </select>
-            </div>
-            <label class="checkbox-row">
-              <input type="checkbox" id="lockMouseCheck" autocomplete="off" />
-              <span>Lock cursor to player</span>
-            </label>
-          </div>
+          </main>
         </div>
 
         <div id="statusMessage" class="status toast" aria-live="polite" hidden></div>
@@ -106,6 +128,7 @@
             </svg>
           </button>
         </div>
+
         <div id="inputSettingsPanel" class="input-settings-panel" aria-labelledby="inputSettingsTitle" hidden>
           <div id="inputSettingsTitle" class="input-settings-title">Settings</div>
           <div id="connectedMediaSettings"></div>
@@ -118,18 +141,43 @@
             <div class="input-settings-hint">Saved on this browser.</div>
           </div>
         </div>
+
         <div id="statsPanel" class="stats-panel" hidden>
           <div id="message"></div>
         </div>
 
         <div id="greenRoomBanner" class="green-room-banner" aria-live="polite" hidden>
-          <div id="greenRoomTitle" class="green-room-title">You are in the green room</div>
-          <div id="greenRoomDetail" class="green-room-detail">
-            You can see and hear the show, but nobody can see or hear you: your microphone is off
-            and your camera is not being sent. A cast member will bring you in.
+          <div class="green-room-copy">
+            <div id="greenRoomTitle" class="green-room-title">You are in the green room</div>
+            <div id="greenRoomDetail" class="green-room-detail">
+              You can see and hear the show. Your microphone is off while you wait. A cast member will bring you in.
+            </div>
           </div>
+          <button id="waitingBriefingToggle" class="green-room-brief-button" type="button" aria-expanded="false" aria-controls="waitingBriefing" hidden>
+            Story &amp; roles
+          </button>
         </div>
 
+        <aside id="waitingBriefing" class="waiting-briefing" aria-label="Waiting room story and role briefing" hidden>
+          <div class="briefing-header">
+            <div class="briefing-title-group">
+              <h2 id="briefingEpisodeTitle">Episode</h2>
+              <div id="briefingSceneMeta" class="briefing-meta"></div>
+            </div>
+            <button id="waitingBriefingClose" class="briefing-close" type="button" aria-label="Close briefing">&times;</button>
+          </div>
+          <div class="briefing-tabs" role="tablist" aria-label="Briefing sections">
+            <button id="briefingTabRoles" class="briefing-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="briefingRolesPane">Your character</button>
+            <button id="briefingTabStory" class="briefing-tab" type="button" role="tab" aria-selected="false" aria-controls="briefingStoryPane">Story</button>
+          </div>
+          <div id="briefingRolesPane" class="briefing-body" role="tabpanel" aria-labelledby="briefingTabRoles">
+            <div id="briefingRoleChoices" class="briefing-role-choices" hidden></div>
+            <div id="briefingRoleContent" class="briefing-role-content"></div>
+          </div>
+          <div id="briefingStoryPane" class="briefing-body" role="tabpanel" aria-labelledby="briefingTabStory" hidden>
+            <div id="briefingStoryContent" class="briefing-story-content"></div>
+          </div>
+        </aside>
       </div>
     </div>
   </div>

@@ -44,10 +44,10 @@ export class VideoPlayer {
   }
 
   /**
- * @param {Element} playerElement parent element for create video player
- * @param {HTMLInputElement} lockMouseCheck use checked propety for lock mouse 
- */
-  createPlayer(playerElement, lockMouseCheck) {
+   * @param {Element} playerElement Container for the streaming player.
+   * @param {HTMLInputElement} [lockMouseCheck] Optional manual pointer lock control.
+   */
+  createPlayer(playerElement, lockMouseCheck = null) {
     this.playerElement = playerElement;
     this.lockMouseCheck = lockMouseCheck;
 
@@ -216,7 +216,7 @@ export class VideoPlayer {
     }
 
     if (isFullscreen) {
-      this.sender?.setManualPointerLock(this.lockMouseCheck.checked);
+      this.sender?.setManualPointerLock(this.lockMouseCheck?.checked === true);
 
       // Subscribe to events
       document.addEventListener('click', this._onMouseClickFullScreenHandler, false);
@@ -232,7 +232,7 @@ export class VideoPlayer {
     }
 
     // Restores pointer lock when we unfocus the player and click on it again
-    this.sender?.setManualPointerLock(this.lockMouseCheck.checked);
+    this.sender?.setManualPointerLock(this.lockMouseCheck?.checked === true);
   }
 
   _mouseClickFullScreen() {
@@ -240,7 +240,7 @@ export class VideoPlayer {
     // Ordinary game clicks must not keep bringing back a dismissed/expired hint.
     this._lockKeyboardMovementKeys(false);
     // Restores pointer lock when we unfocus the fullscreen player and click on it again
-    this.sender?.setManualPointerLock(this.lockMouseCheck.checked);
+    this.sender?.setManualPointerLock(this.lockMouseCheck?.checked === true);
   }
 
   _onWindowKeyDown(event) {
