@@ -10,6 +10,9 @@
   Header always set Cache-Control "no-store, no-cache, must-revalidate" env=RS_ASSET
   Header always set Pragma "no-cache" env=RS_ASSET
   Header always set Expires "0" env=RS_ASSET
+  # Long-term immutable cache for static assets (AVIF/PNG/fonts/hashed JS & CSS).
+  SetEnvIf Request_URI "^/assets/" RS_STATIC_ASSET=1
+  Header always set Cache-Control "public, max-age=31536000, immutable" env=RS_STATIC_ASSET
 </IfModule>
 
 <IfModule mod_rewrite.c>

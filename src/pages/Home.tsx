@@ -25,18 +25,21 @@ const SOCIAL_ICONS: Record<string, string> = {
 
 const HERO_IMAGES = [
   {
+    avif: "/assets/bird-king-kai.avif",
     src: "/assets/bird-king-kai.png",
     alt: "Bird King Kai character",
     fadeStop: "65%",
     className: "",
   },
   {
+    avif: "/assets/hostbot.avif",
     src: "/assets/hostbot.png",
     alt: "Hostbot character",
     fadeStop: "65%",
     className: "",
   },
   {
+    avif: "/assets/josh.avif",
     src: "/assets/josh.png",
     alt: "Josh character",
     fadeStop: "65%",
@@ -62,11 +65,16 @@ function Home() {
       <SpaceBackdrop />
 
       <header className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between px-6 pt-8">
-        <img
-          src="/assets/rendered-senseless-logo.png"
-          alt="Rendered Senseless"
-          className="h-auto w-44 sm:w-52 select-none"
-        />
+        <picture>
+          <source srcSet="/assets/rendered-senseless-logo.avif" type="image/avif" />
+          <img
+            src="/assets/rendered-senseless-logo.png"
+            alt="Rendered Senseless"
+            width={1806}
+            height={512}
+            className="h-auto w-44 sm:w-52 select-none"
+          />
+        </picture>
       </header>
 
       <main className="relative z-10 mx-auto flex w-full max-w-6xl flex-col gap-12 px-6 pb-20 pt-10">
@@ -74,20 +82,27 @@ function Home() {
           <div className="flex flex-col gap-6 pt-4">
             <div className="relative w-full max-w-sm aspect-square overflow-hidden px-2 animate-fade-up [animation-delay:60ms]">
               {HERO_IMAGES.map((image, index) => (
-                <img
-                  key={image.src}
-                  src={image.src}
-                  alt={index === heroIndex ? image.alt : ""}
-                  aria-hidden={index !== heroIndex}
-                  style={
-                    {
-                      "--fade-mask-stop": image.fadeStop ?? "60%",
-                    } as CSSProperties
-                  }
-                  className={`absolute bottom-0 left-1/2 h-auto w-auto max-h-full max-w-full -translate-x-1/2 transition-opacity duration-[1200ms] ease-in-out fade-mask-bottom ${image.className} ${
-                    index === heroIndex ? "opacity-100" : "opacity-0"
-                  }`}
-                />
+                <picture key={image.src}>
+                  <source srcSet={image.avif} type="image/avif" />
+                  <img
+                    src={image.src}
+                    alt={index === heroIndex ? image.alt : ""}
+                    aria-hidden={index !== heroIndex}
+                    width={800}
+                    height={800}
+                    fetchPriority={index === 0 ? "high" : "low"}
+                    loading={index === 0 ? "eager" : "lazy"}
+                    decoding={index === 0 ? "sync" : "async"}
+                    style={
+                      {
+                        "--fade-mask-stop": image.fadeStop ?? "60%",
+                      } as CSSProperties
+                    }
+                    className={`absolute bottom-0 left-1/2 h-auto w-auto max-h-full max-w-full -translate-x-1/2 transition-opacity duration-[1200ms] ease-in-out fade-mask-bottom ${image.className} ${
+                      index === heroIndex ? "opacity-100" : "opacity-0"
+                    }`}
+                  />
+                </picture>
               ))}
             </div>
             <h1 className="font-display text-xl leading-tight text-[#65da97] animate-fade-up [animation-delay:120ms]">
