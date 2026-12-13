@@ -33,12 +33,45 @@ jobs:
         run: |
           node --input-type=module -e "import { readdirSync, appendFileSync } from 'node:fs'; const versions = readdirSync('dist/rs/releases'); if (versions.length !== 1 || !/^[a-f0-9]{16}$/.test(versions[0])) throw new Error('Expected one receiver release'); appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + versions[0] + '\n');"
 
+      # Resolve once for both uploads. Never switch after a TLS, login or upload error.
+      - name: Check FTPS hostname
+        id: ftps
+        env:
+          FTPS_HOST: ${{ secrets.FTP_SERVER }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { lookup, resolve4, resolveNs } from 'node:dns/promises';
+          import { appendFileSync } from 'node:fs';
+          const host = process.env.FTPS_HOST;
+          if (!host) throw new Error('Missing FTP_SERVER');
+          try {
+            await lookup(host);
+          } catch (error) {
+            if (error.code !== 'ENOTFOUND') throw new Error('FTPS DNS lookup failed: ' + error.code);
+            // Diagnose the failure without printing the secret or DNS answer.
+            const valid = /^[a-z0-9.-]+$/i.test(host);
+            if (valid) {
+              const code = await resolve4(host).then(() => 'resolved', e => e.code);
+              const zone = host.split('.').slice(-2).join('.');
+              const ns = await resolveNs(zone).catch(() => []);
+              const provider = ns.some(s => s.endsWith('.ns.cloudflare.com')) ? 'Cloudflare' :
+                ns.length ? 'other provider' : 'unresolved';
+              console.warn('Configured FTPS hostname: DNS ' + code + ', parent DNS: ' + provider);
+            } else {
+              console.warn('FTP_SERVER is not a bare hostname. Check for whitespace, a scheme or a port.');
+            }
+            console.warn('Using the verified cPanel FTPS endpoint for both uploads.');
+            appendFileSync(process.env.GITHUB_OUTPUT, 'fallback=true\n');
+          }
+          NODE
+
       # Each release owns its FTP state, so deploying the next version does not
       # delete receiver modules still in use by an open browser session.
       - name: Deploy receiver release first
         uses: SamKirkland/FTP-Deploy-Action@v4.3.6
         with:
-          server: ${{ secrets.FTP_SERVER }}
+          server: ${{ steps.ftps.outputs.fallback == 'true' && 'az1-ts3.a2hosting.com' || secrets.FTP_SERVER }}
+          security: strict
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           port: ${{ secrets.FTP_PORT || 21 }}
@@ -49,7 +82,8 @@ jobs:
       - name: Deploy via FTP
         uses: SamKirkland/FTP-Deploy-Action@v4.3.6
         with:
-          server: ${{ secrets.FTP_SERVER }}
+          server: ${{ steps.ftps.outputs.fallback == 'true' && 'az1-ts3.a2hosting.com' || secrets.FTP_SERVER }}
+          security: strict
           username: ${{ secrets.FTP_USERNAME }}
           password: ${{ secrets.FTP_PASSWORD }}
           port: ${{ secrets.FTP_PORT || 21 }}
