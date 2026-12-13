@@ -14,12 +14,14 @@
    site; it is not the build host. For a manual deployment, upload `dist/` to the
    same cPanel document root for `renderedsenseless.com`.
 
-The workflow checks `FTP_SERVER` before either upload. If the runner cannot
-resolve that name (`ENOTFOUND`), both uploads use the hosting provider's
-certificate-verified cPanel host, `az1-ts3.a2hosting.com`. TLS, login and transfer
-failures stop the deployment. After a hosting migration, check the server name
-in cPanel and the FTPS certificate before updating the repository secret and
-the fallback. Keep FTP separate from the proxied HTTPS and signaling routes.
+Both uploads use the hosting provider's cPanel hostname in `FTPS_HOST` in
+`.github/workflows/deploy.yml`. The workflow verifies the FTPS certificate
+and stops if the connection fails. It no longer reads the old `FTP_SERVER`
+secret or depends on a DNS alias in a separate domain.
+
+After a hosting migration, confirm the new server name in cPanel and verify
+its FTPS certificate before changing `FTPS_HOST`. Keep the login credentials,
+port and destination in GitHub Actions secrets.
 
 The build gives the complete receiver tree a content-derived URL under
 `/rs/releases/<version>/`. Upload that directory **before** publishing the new
