@@ -14,6 +14,13 @@
    site; it is not the build host. For a manual deployment, upload `dist/` to the
    same cPanel document root for `renderedsenseless.com`.
 
+The workflow checks `FTP_SERVER` before either upload. If the runner cannot
+resolve that name (`ENOTFOUND`), both uploads use the hosting provider's
+certificate-verified cPanel host, `az1-ts3.a2hosting.com`. TLS, login and transfer
+failures stop the deployment. After a hosting migration, check the server name
+in cPanel and the FTPS certificate before updating the repository secret and
+the fallback. Keep FTP separate from the proxied HTTPS and signaling routes.
+
 The build gives the complete receiver tree a content-derived URL under
 `/rs/releases/<version>/`. Upload that directory **before** publishing the new
 `index.html` and Vite assets, and retain older release directories for clients

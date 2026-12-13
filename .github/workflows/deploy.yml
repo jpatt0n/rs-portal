@@ -54,9 +54,16 @@ jobs:
               const code = await resolve4(host).then(() => 'resolved', e => e.code);
               const zone = host.split('.').slice(-2).join('.');
               const ns = await resolveNs(zone).catch(() => []);
-              const provider = ns.some(s => s.endsWith('.ns.cloudflare.com')) ? 'Cloudflare' :
-                ns.length ? 'other provider' : 'unresolved';
-              console.warn('Configured FTPS hostname: DNS ' + code + ', parent DNS: ' + provider);
+              const cloudflare = ns.some(s => s.endsWith('.ns.cloudflare.com'));
+              console.warn('FTPS address lookup: ' + code + ', parent DNS: ' +
+                (cloudflare ? 'Cloudflare' : ns.length ? 'other provider' : 'unresolved'));
+              // Distinguish the hosting DNS migration from the portal's own
+              // zone. The configured record and all credentials remain private.
+              if (cloudflare && zone.toLowerCase() === 'jpatton.design') {
+                console.warn('::warning::FTP_SERVER uses the zone migrated on Dec 9. Check the imported records or update FTP_SERVER to the cPanel server name.');
+              } else if (cloudflare && zone.toLowerCase() === 'renderedsenseless.com') {
+                console.warn('::warning::FTP_SERVER uses the portal zone. Check for a retired hosting alias in its DNS history.');
+              }
             } else {
               console.warn('FTP_SERVER is not a bare hostname. Check for whitespace, a scheme or a port.');
             }
