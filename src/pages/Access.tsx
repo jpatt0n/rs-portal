@@ -23,7 +23,6 @@ declare global {
         simdWasmPath?: string
       }
     }
-    __lawgivenReceiverModulePromise?: Promise<unknown>
   }
 }
 
@@ -56,31 +55,6 @@ const ensureStylesheet = (id: string, href: string) => {
   link.href = href
   document.head.appendChild(link)
 }
-
-const ensureScript = (id: string, src: string) =>
-  new Promise<void>((resolve, reject) => {
-    const existing = document.getElementById(id) as HTMLScriptElement | null
-    if (existing) {
-      if (existing.dataset.loaded === "true") {
-        resolve()
-      } else {
-        existing.addEventListener("load", () => resolve(), { once: true })
-        existing.addEventListener("error", () => reject(), { once: true })
-      }
-      return
-    }
-
-    const script = document.createElement("script")
-    script.id = id
-    script.src = src
-    script.async = true
-    script.addEventListener("load", () => {
-      script.dataset.loaded = "true"
-      resolve()
-    })
-    script.addEventListener("error", () => reject())
-    document.body.appendChild(script)
-  })
 
 const isEditableTarget = (target: EventTarget | null) => {
   if (!(target instanceof HTMLElement)) {
@@ -141,26 +115,16 @@ function Access() {
 
     ensureStylesheet("renderstreaming-studio-css", `${RENDER_STREAMING_BASE_PATH}/receiver/css/studio.css`)
 
-    const loadReceiver = async () => {
-      await Promise.all([
-        ensureScript("renderstreaming-adapter", "https://webrtc.github.io/adapter/adapter-latest.js"),
-        ensureScript("renderstreaming-event-target", "https://unpkg.com/event-target@latest/min.js"),
-        ensureScript(
-          "renderstreaming-resize-observer",
-          "https://unpkg.com/resize-observer-polyfill@1.5.0/dist/ResizeObserver.global.js"
-        ),
-      ])
-
-      if (!window.__lawgivenReceiverModulePromise) {
-        window.__lawgivenReceiverModulePromise = import(
-          /* @vite-ignore */ `${RENDER_STREAMING_BASE_PATH}/receiver/js/main.js`
-        )
+    // The receiver already requires modern WebRTC and AbortSignal APIs.
+    // Use native EventTarget and ResizeObserver so an unrelated CDN outage
+    // cannot block the device check. Dynamic imports are cached by URL.
+    void import(/* @vite-ignore */ `${RENDER_STREAMING_BASE_PATH}/receiver/js/main.js`).catch(() => {
+      const status = document.getElementById("statusMessage")
+      if (status) {
+        status.hidden = false
+        status.textContent = "The player could not load. Check your connection and reload this page."
       }
-
-      await window.__lawgivenReceiverModulePromise
-    }
-
-    void loadReceiver()
+    })
 
     const onWindowKeyDown = (event: KeyboardEvent) => {
       if (document.body.dataset.state !== "connected") {

@@ -23,6 +23,15 @@ export function createDisplayStringArray(report, lastReport, audioElement) {
     array.push(`Sound: ${playback}`);
   }
 
+  const stats = Array.from(report.values());
+  const transport = stats.find(stat => stat.type === 'transport' && stat.selectedCandidatePairId);
+  const pair = transport ? report.get(transport.selectedCandidatePairId)
+    : stats.find(stat => stat.type === 'candidate-pair' && stat.nominated && stat.state === 'succeeded');
+  if (pair) {
+    const relayed = [pair.localCandidateId, pair.remoteCandidateId].some(id => report.get(id)?.candidateType === 'relay');
+    array.push(`Media path: ${relayed ? 'TURN relay' : 'Direct'}`);
+  }
+
   report.forEach(stat => {
     if (stat.type === 'inbound-rtp') {
       array.push(`${stat.kind} receiving stream stats`);

@@ -12,16 +12,15 @@ import { configureVideoReceiver, getVideoJitterBufferTarget } from "../../js/rec
 let renderstreaming;
 /** @type {boolean} */
 let useWebSocket;
-/** @type {boolean} */
-let isTearingDown = false;
+let join = { phase: 'idle' };
+let micPreferenceChanged = false;
 /** @type {'cast'|'guest'|null} */
 let admissionKind = null;
 /** @type {string} */
 let admissionKey = '';
 /** @type {{username:string, profile:string, kind:string, microphoneEnabledByDefault?:boolean}|null} */
 let admissionIdentity = null;
-/** @type {string} */
-let admissionToken = '';
+
 
 
 const statusDiv = document.getElementById('statusMessage');
@@ -139,10 +138,6 @@ const GREEN_ROOM_CHANNEL_LABEL = "green-room";
 const GREEN_ROOM_ADMITTED_BANNER_MS = 6000;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 10000;
 const INPUT_CHANNEL_RECOVERY_DELAY_MS = 1500;
-const MEDIA_START_TIMEOUT_MS = 10000;
-const MEDIA_RECONNECT_DELAY_MS = 1000;
-const MAX_MEDIA_RECONNECT_ATTEMPTS = 3;
-const MICROPHONE_START_DELAY_MS = 500;
 const MOUSE_SENSITIVITY_STORAGE_KEY = 'lawgiven.mouseSensitivity';
 const MIN_MOUSE_SENSITIVITY = 0.1;
 const MAX_MOUSE_SENSITIVITY = 4;
@@ -165,9 +160,6 @@ let microphoneHoldReason = '';
 let inputChannelOpenTimer = null;
 let inputChannelRecoveryTimer = null;
 let inputChannelRecovering = false;
-let mediaStartTimer = null;
-let mediaReconnectAttempts = 0;
-let microphoneStartTimer = null;
 let micTransceiver = null;
 let webcamTransceiver = null;
 let localVideoStream = null;
@@ -189,11 +181,15 @@ window.addEventListener('resize', function () {
   videoPlayer.resizeVideo();
 }, true);
 
-window.addEventListener('beforeunload', async () => {
-  if (!renderstreaming)
-    return;
-  await renderstreaming.stop();
-}, true);
+function leavePage() {
+  join.controller?.abort();
+  clearTimeout(join.timer);
+  join = { phase: 'closed' };
+  closeSession();
+}
+window.addEventListener('receiver-leave', leavePage);
+window.addEventListener('pagehide', leavePage);
+window.addEventListener('pageshow', event => { if (event.persisted) void setup(); });
 
 if (joinButton) {
   joinButton.addEventListener('click', onClickJoinButton);
@@ -314,35 +310,76 @@ if (videoSelect) {
   });
 }
 
-async function setup() {
-  setUiState('ready');
-  const initialMicAccess = setupMicrophoneInput();
-  let res;
+// The studio can be offline while the local device check remains usable.
+// Each state owns its requests and next wake-up. Leaving it retires both.
+
+function enter(phase, message = '', failures = 0) {
+  join.controller?.abort();
+  clearTimeout(join.timer);
+  const state = join = { phase, controller: new AbortController(), failures };
+  const idle = phase === 'idle';
+  const pending = phase === 'waiting' || phase === 'connecting';
+  joinButton.disabled = !idle && !pending;
+  joinButton.textContent = pending ? 'Cancel' : isGreenRoomGuest ? 'Enter green room' : 'Join session';
+  usernameInput.readOnly = !idle || isGreenRoomGuest || !admissionIdentity;
+  setUiState(phase === 'connected' ? 'connected' : 'ready');
+  setStatusMessage(message);
+  return state;
+}
+
+function checkAgain(state, delay) {
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => checkStudio(state), delay);
+}
+
+async function checkStudio(state) {
+  if (join !== state) return;
+  const queued = state.phase === 'waiting';
   try {
-    res = await getServerConfig();
-  } catch {
-    disableAdmission(new Error('The studio is unavailable. Refresh to reconnect.'));
-    return;
+    const signal = AbortSignal.any([state.controller.signal, AbortSignal.timeout(5000)]);
+    const config = await getServerConfig(signal);
+    if (join !== state) return;
+    if (!admissionIdentity) await setupAdmission(signal);
+    if (join !== state) return;
+    useWebSocket = config.useWebSocket;
+    showWarningIfNeeded(config.startupMode);
+    if (config.hostReady === false) {
+      setStatusMessage(queued ? 'Waiting for the studio. You’ll join automatically.' : 'Studio starting up. Press Join to connect automatically.');
+    } else if (queued) {
+      void connect(enter('connecting', 'Connecting to the studio…', state.failures));
+      return;
+    } else {
+      setStatusMessage(isGreenRoomGuest ? 'Studio ready. You can watch from the green room until you’re invited on air.' : 'Studio ready.');
+    }
+  } catch (error) {
+    if (join !== state) return;
+    if (error.denied) return disableAdmission(error);
+    setStatusMessage(queued ? 'Studio offline. You’ll join when it opens.' : 'Studio offline. Checking automatically…');
   }
-  useWebSocket = res.useWebSocket;
-  showWarningIfNeeded(res.startupMode);
-  await setupVideoInputSelect();
-  restoreUsername();
-  await setupAdmission();
-  void initialMicAccess.then(allowed => {
-    if (!canPreviewMic()) return;
-    if (allowed) void localMicPreview?.start();
-    else localMicPreview?.stop('Allow microphone access in your browser to see the level.');
+  checkAgain(state, queued ? 2000 : 6000);
+}
+
+async function setup() {
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  admissionKind = params.has('cast') ? 'cast' : params.has('guest') ? 'guest' : null;
+  admissionKey = params.get(admissionKind) || '';
+  isGreenRoomGuest = admissionKind === 'guest';
+  if (!admissionKey) return disableAdmission(new Error('A private cast or guest link is required.'));
+  const mic = setupMicrophoneInput();
+  const state = enter('idle', 'Checking studio…');
+  void setupVideoInputSelect().catch(() => updateWebcamState());
+  void mic.then(allowed => {
+    if (canPreviewMic() && !allowed) localMicPreview?.stop('Allow microphone access in your browser to see the level.');
+    updateMicState();
   });
-  updateMicState();
   updateWebcamState();
   syncMouseSensitivityControls();
   videoPlayer.setMouseSensitivity(mouseSensitivity);
+  await checkStudio(state);
 }
 
 function canPreviewMic() {
-  return admissionIdentity && micCheck?.checked && hearMic?.isConnected
-    && (document.body.dataset.state === 'ready' || document.body.dataset.state === 'disconnected');
+  return micCheck?.checked && hearMic?.isConnected && ['idle', 'waiting'].includes(join.phase);
 }
 
 function setUiState(state) {
@@ -467,237 +504,144 @@ function showWarningIfNeeded(startupMode) {
   }
 }
 
-async function onClickJoinButton() {
-  const username = sanitizeUsername(usernameInput.value);
-  if (admissionKind === 'cast' && !username) {
+function onClickJoinButton() {
+  if (join.phase === 'waiting' || join.phase === 'connecting') return onClickDisconnectButton();
+  if (join.phase !== 'idle' || !admissionKind) return;
+  if (admissionKind === 'cast' && admissionIdentity && !sanitizeUsername(usernameInput.value)) {
     setStatusMessage('Please enter a username to connect.');
     return;
   }
-  if (admissionKind === 'cast') {
-    usernameInput.value = username;
-    saveUsername(username);
-  }
-  joinButton.disabled = true;
-  mediaReconnectAttempts = 0;
-  setStatusMessage('');
-
-  setUiState('connecting');
-  preparePlayerForJoin();
-
-  try {
-    if (admissionKind === 'cast') {
-      const result = await admissionFetch('/admission/cast', {
-        method: 'POST',
-        body: JSON.stringify({ key: admissionKey, username }),
-      });
-      admissionIdentity = result.identity;
-      admissionToken = result.token;
-    } else if (admissionKind === 'guest') {
-      // The green room is inside the show now: this session connects them straight away, and Unity
-      // holds them off air rather than the signaling host holding them outside.
-      setStatusMessage('Entering the green room...');
-      const result = await admissionFetch('/admission/guest', {
-        method: 'POST',
-        body: JSON.stringify({ key: admissionKey }),
-      });
-      admissionIdentity = result.identity;
-      admissionToken = result.token;
-      usernameInput.value = sanitizeUsername(result.identity.username);
-    } else {
-      throw new Error('A valid cast or guest access link is required.');
-    }
-
-    setStatusMessage(isGreenRoomGuest ? 'Entering the green room...' : 'Connecting...');
-    await setupRenderStreaming();
-  } catch (error) {
-    setUiState('ready');
-    joinButton.disabled = false;
-    if (admissionKind === 'guest') {
-      joinButton.textContent = 'Enter green room';
-    }
-    setStatusMessage(error instanceof Error ? error.message : String(error));
-  }
-}
-
-function preparePlayerForJoin() {
+  // Keep the gesture for audio playback even when the host isn't online yet.
   videoPlayer.createPlayer(playerDiv);
-  // Call play() while the Join click still carries browser user activation.
-  // Waiting for loadedmetadata is too late for streams that include audio.
   videoPlayer.startPlayback();
-  if (webcamCheck && webcamCheck.checked) {
-    void startWebcam();
+  return checkStudio(enter('waiting', 'Checking studio…'));
+}
+
+async function connect(state) {
+  const username = sanitizeUsername(usernameInput.value);
+  const signal = AbortSignal.any([state.controller.signal, AbortSignal.timeout(15000)]);
+  try {
+    const result = await admissionFetch('/admission/' + admissionKind, {
+      signal, method: 'POST', body: JSON.stringify({ key: admissionKey, username })
+    });
+    if (state !== join) return;
+    admissionIdentity = result.identity;
+    usernameInput.value = admissionIdentity.username;
+    window.RENDER_STREAMING_CONFIG.sessionToken = result.token;
+    const config = getRTCConfiguration();
+    if (result.iceServers?.length) config.iceServers = [...config.iceServers, ...result.iceServers];
+    const signaling = useWebSocket ? new WebSocketSignaling() : new Signaling();
+    const session = renderstreaming = new RenderStreaming(signaling, config);
+    const id = createConnectionId(admissionIdentity.username, admissionIdentity.profile);
+    if (!videoPlayer.videoElement) {
+      videoPlayer.createPlayer(playerDiv);
+      videoPlayer.startPlayback();
+    }
+    const input = new Promise(resolve => { videoPlayer.onInputReady = resolve; });
+    const frame = new Promise((resolve, reject) => {
+      const interrupted = () => {
+        if (renderstreaming !== session) return;
+        if (join.phase === 'connected') void onClickDisconnectButton();
+        else state.controller.abort(new Error('Connection interrupted.'));
+      };
+      signaling.addEventListener('unavailable', interrupted);
+      session.onDisconnect = reason => {
+        if (session !== renderstreaming) return;
+        if (reason === id) onClickDisconnectButton();
+        else interrupted();
+      };
+      session.onConnect = () => {
+        if (session !== renderstreaming) return;
+        prepareMediaSenders();
+        // Offer program reception separately from the switchable mic and webcam.
+        preferHostCodec(session.addTransceiver('video', { direction: 'recvonly' }));
+        session.addTransceiver('audio', { direction: 'recvonly' });
+        createInputChannel();
+        createPointerLockControlChannel();
+        createGreenRoomChannel();
+        if (webcamCheck?.checked) void startWebcam();
+      };
+      session.onTrackEvent = data => {
+        if (session !== renderstreaming) return;
+        configureVideoReceiver(data.receiver, getVideoJitterBufferTarget(window.RENDER_STREAMING_CONFIG));
+        videoPlayer.addTrack(data.track);
+        if (data.track.kind !== 'video' || join !== state) return;
+        setStatusMessage('Receiving video…');
+        const video = videoPlayer.videoElement;
+        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(resolve);
+        else video.addEventListener('playing', resolve, { once: true });
+      };
+
+      session.start().then(() => {
+        if (session === renderstreaming) return session.createConnection(id);
+      }).catch(reject);
+    });
+    const deadline = new Promise((_, reject) => {
+      if (signal.aborted) reject(signal.reason);
+      else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    await Promise.race([Promise.all([frame, input]), deadline]);
+    if (join !== state) return;
+    enter('connected');
+    videoPlayer.videoElement.focus({ preventScroll: true });
+    showStatsMessage();
+  } catch (error) {
+    if (join !== state) return;
+    if (error.denied) return disableAdmission(error);
+    closeSession();
+    if (state.failures >= 2) {
+      enter('idle', 'Couldn’t connect. Check your network and try Join again.');
+      return;
+    }
+    const retry = enter('waiting', 'Connection interrupted. Retrying…', state.failures + 1);
+    checkAgain(retry, 1500 * retry.failures);
   }
 }
 
-async function onClickDisconnectButton() {
-  await teardownConnection('Disconnected.');
-}
-
-async function setupRenderStreaming() {
-  if (!admissionToken || !admissionIdentity) {
-    throw new Error('Admission was not completed.');
-  }
-  window.RENDER_STREAMING_CONFIG = window.RENDER_STREAMING_CONFIG || {};
-  window.RENDER_STREAMING_CONFIG.sessionToken = admissionToken;
-
-  const signaling = useWebSocket ? new WebSocketSignaling() : new Signaling();
-  const config = getRTCConfiguration();
-  renderstreaming = new RenderStreaming(signaling, config);
-  renderstreaming.onConnect = onConnect;
-  renderstreaming.onDisconnect = onDisconnect;
-  renderstreaming.onTrackEvent = onRemoteTrack;
-
-  await renderstreaming.start();
-  const connectionId = createConnectionId(admissionIdentity.username, admissionIdentity.profile);
-  await renderstreaming.createConnection(connectionId);
-  armMediaStartTimeout();
-}
-
-function onRemoteTrack(data) {
-  configureVideoReceiver(data.receiver, getVideoJitterBufferTarget(window.RENDER_STREAMING_CONFIG));
-  videoPlayer.addTrack(data.track);
-  if (data.track && data.track.kind === 'video') {
-    clearMediaStartTimeout();
-    mediaReconnectAttempts = 0;
-    setStatusMessage('');
-    scheduleMicrophoneStart();
-  }
-}
-
-async function onConnect() {
-  prepareMediaSenders();
-  createInputChannel();
-  createPointerLockControlChannel();
-  createGreenRoomChannel();
-  if (webcamCheck && webcamCheck.checked) {
-    await startWebcam();
-  }
-  if (mediaReconnectAttempts === 0) {
-    setStatusMessage('');
-  }
-  setUiState('connected');
-  showStatsMessage();
+// Unity answers with the first mutually supported codec. Prefer its hardware
+// H.264 encoder on the show feed, retaining all browser fallbacks and RTX.
+function preferHostCodec(transceiver) {
+  if (!transceiver?.setCodecPreferences || !window.RTCRtpReceiver?.getCapabilities) return;
+  const codecs = RTCRtpReceiver.getCapabilities('video')?.codecs;
+  const preferred = c => c.mimeType.toLowerCase() === 'video/h264' &&
+    c.sdpFmtpLine?.includes('packetization-mode=1');
+  if (!codecs?.some(preferred)) return;
+  try {
+    transceiver.setCodecPreferences([...codecs.filter(preferred), ...codecs.filter(c => !preferred(c))]);
+  } catch { /* Keep browser defaults if it rejects its own capability list. */ }
 }
 
 function prepareMediaSenders() {
   if (!renderstreaming) return;
-  // Negotiate both uplinks on connection, even when capture is off. Enabling a device
-  // later replaces a track on the established receiver instead of adding a new m-line.
   micTransceiver ??= renderstreaming.addTransceiver('audio', { direction: 'sendonly' });
   webcamTransceiver ??= renderstreaming.addTransceiver('video', { direction: 'sendonly' });
 }
 
-async function onDisconnect(connectionId) {
-  const display = typeof connectionId === 'string' ? connectionId : 'session';
-  const message = display.startsWith('Receive disconnect message') ? 'Disconnected.' : `Disconnected from ${display}.`;
-  await teardownConnection(message);
+function onClickDisconnectButton() {
+  closeSession();
+  const state = enter('idle', 'Disconnected.');
+  checkAgain(state, 1500);
 }
 
-async function teardownConnection(message, showReady = true) {
-  if (isTearingDown) {
-    return;
-  }
-  isTearingDown = true;
+function closeSession() {
+  const session = renderstreaming;
+  renderstreaming = null;
   clearStatsMessage();
-  clearMediaStartTimeout();
-  clearMicrophoneStart();
-  setStatusMessage(message || '');
-
-  if (renderstreaming) {
-    await renderstreaming.stop();
-    renderstreaming = null;
-  }
-
   resetInputChannelState();
   resetPointerLockControlChannel();
   resetGreenRoomChannel();
+  videoPlayer.onInputReady = null;
   videoPlayer.deletePlayer();
   stopMicrophone();
   stopWebcam();
   micTransceiver = null;
   webcamTransceiver = null;
-  // Admission does not survive the connection that carried it. A guest who reconnects arrives in
-  // the green room again, which is also what Unity does with them.
   greenRoomAdmitted = null;
   hostMicrophoneAllowed = true;
   microphoneHoldReason = '';
   clearWaitingBriefing();
-  updateGreenRoomBanner();
   updateMicState();
-  if (showReady) {
-    setUiState('ready');
-    joinButton.disabled = admissionKind == null;
-    if (admissionKind === 'guest') {
-      joinButton.textContent = 'Enter green room';
-    }
-  }
-  isTearingDown = false;
-}
-
-function armMediaStartTimeout() {
-  clearMediaStartTimeout();
-  mediaStartTimer = setTimeout(async () => {
-    mediaStartTimer = null;
-    if (!renderstreaming || isTearingDown) {
-      return;
-    }
-
-    const video = document.getElementById('Video');
-    if (video && video.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
-      mediaReconnectAttempts = 0;
-      return;
-    }
-
-    // A guest is expected to arrive before the show does, now that entering the green room means
-    // connecting to it. Giving up after three tries would strand anyone early, so they keep waiting
-    // and are told they are waiting for the show rather than told to restart Unity.
-    if (!isGreenRoomGuest && mediaReconnectAttempts >= MAX_MEDIA_RECONNECT_ATTEMPTS) {
-      setStatusMessage('No video received. Restart Unity Play mode, then click Disconnect and Join.');
-      return;
-    }
-
-    mediaReconnectAttempts++;
-    await teardownConnection('', false);
-    await new Promise(resolve => setTimeout(resolve, MEDIA_RECONNECT_DELAY_MS));
-    setStatusMessage(isGreenRoomGuest
-      ? 'Waiting for the show to come up. You will be connected to the green room automatically.'
-      : `Waiting for Unity video. Reconnecting (${mediaReconnectAttempts}/${MAX_MEDIA_RECONNECT_ATTEMPTS})...`);
-    setUiState('connecting');
-    videoPlayer.createPlayer(playerDiv);
-    videoPlayer.startPlayback();
-    await setupRenderStreaming();
-  }, MEDIA_START_TIMEOUT_MS);
-}
-
-function clearMediaStartTimeout() {
-  if (mediaStartTimer != null) {
-    clearTimeout(mediaStartTimer);
-    mediaStartTimer = null;
-  }
-}
-
-function scheduleMicrophoneStart() {
-  clearMicrophoneStart();
-  if (!micCheck || !micCheck.checked || !mayGoLive()) {
-    return;
-  }
-
-  // Unity adds outbound media immediately after the initial data-channel
-  // answer. Let that offer/answer settle before the browser adds its mic
-  // transceiver, otherwise both impolite peers can reject each other's offer.
-  microphoneStartTimer = setTimeout(() => {
-    microphoneStartTimer = null;
-    if (renderstreaming && !isTearingDown && micCheck.checked) {
-      void startMicrophone();
-    }
-  }, MICROPHONE_START_DELAY_MS);
-}
-
-function clearMicrophoneStart() {
-  if (microphoneStartTimer != null) {
-    clearTimeout(microphoneStartTimer);
-    microphoneStartTimer = null;
-  }
+  if (session) void session.stop().catch(() => {});
 }
 
 function createInputChannel() {
@@ -780,7 +724,7 @@ function handlePointerLockControlMessage(raw) {
 }
 
 function schedulePointerLockControlRecovery() {
-  if (!renderstreaming || isTearingDown || pointerLockControlRecoveryTimer != null) {
+  if (!renderstreaming || pointerLockControlRecoveryTimer != null) {
     return;
   }
   pointerLockControlRecoveryTimer = setTimeout(() => {
@@ -841,7 +785,7 @@ function bindInputChannelLifecycle(channel) {
 function armInputChannelOpenTimeout(channel) {
   clearInputChannelOpenTimeout();
   inputChannelOpenTimer = setTimeout(() => {
-    if (!renderstreaming || isTearingDown) {
+    if (!renderstreaming) {
       return;
     }
     if (channel !== inputChannel) {
@@ -869,7 +813,7 @@ function clearInputChannelRecovery() {
 }
 
 function scheduleInputChannelRecovery() {
-  if (!renderstreaming || isTearingDown) {
+  if (!renderstreaming) {
     return;
   }
 
@@ -882,7 +826,7 @@ function scheduleInputChannelRecovery() {
   setStatusMessage('Input controls interrupted. Reconnecting controls...');
   inputChannelRecoveryTimer = setTimeout(() => {
     inputChannelRecoveryTimer = null;
-    if (!renderstreaming || isTearingDown) {
+    if (!renderstreaming) {
       return;
     }
     createInputChannel();
@@ -928,7 +872,7 @@ function createGreenRoomChannel() {
     scheduleGreenRoomRecovery();
   };
   const onMessage = event => {
-    if (channel === greenRoomChannel && !isTearingDown) {
+    if (channel === greenRoomChannel) {
       handleGreenRoomMessage(event.data);
     }
   };
@@ -947,7 +891,7 @@ function createGreenRoomChannel() {
 }
 
 function scheduleGreenRoomRecovery() {
-  if (!renderstreaming || isTearingDown || greenRoomRecoveryTimer != null) {
+  if (!renderstreaming || greenRoomRecoveryTimer != null) {
     return;
   }
   greenRoomRecoveryTimer = setTimeout(() => {
@@ -1222,13 +1166,11 @@ async function applyGreenRoomAdmission(admitted, microphoneAllowed = admitted, h
   updateMicState();
 
   if (!mayGoLive()) {
-    clearMicrophoneStart();
     stopMicrophone();
     return;
   }
 
-  // Keep microphone startup behind admission and its negotiation settle delay.
-  if (!previouslyAllowed) scheduleMicrophoneStart();
+  if (!previouslyAllowed && micCheck?.checked) void startMicrophone();
 }
 
 function updateGreenRoomBanner() {
@@ -1361,6 +1303,7 @@ async function setupVideoInputSelect() {
   }
 
   const deviceInfos = await navigator.mediaDevices.enumerateDevices();
+  const selected = videoSelect.value;
   videoSelect.innerHTML = '';
 
   for (let i = 0; i !== deviceInfos.length; ++i) {
@@ -1368,6 +1311,7 @@ async function setupVideoInputSelect() {
     if (deviceInfo.kind === 'videoinput') {
       const option = document.createElement('option');
       option.value = deviceInfo.deviceId;
+      option.selected = !!selected && selected === deviceInfo.deviceId;
       option.text = deviceInfo.label || `camera ${videoSelect.length + 1}`;
       videoSelect.appendChild(option);
     }
@@ -1437,7 +1381,7 @@ function openMicrophoneStream() {
 }
 
 async function startMicrophoneInternal(generation) {
-  if (!renderstreaming || !mayGoLive() || !micCheck?.checked || isTearingDown) {
+  if (!renderstreaming || !mayGoLive() || !micCheck?.checked) {
     return;
   }
 
@@ -1452,7 +1396,7 @@ async function startMicrophoneInternal(generation) {
   try {
     if (microphonePermissionRequest) {
       await microphonePermissionRequest;
-      if (generation !== microphoneCaptureGeneration || !renderstreaming || !mayGoLive() || !micCheck?.checked || isTearingDown) return;
+      if (generation !== microphoneCaptureGeneration || !renderstreaming || !mayGoLive() || !micCheck?.checked) return;
     }
     capturedStream = await openMicrophoneStream();
   } catch (err) {
@@ -1463,7 +1407,7 @@ async function startMicrophoneInternal(generation) {
     return;
   }
 
-  if (generation !== microphoneCaptureGeneration || !renderstreaming || !mayGoLive() || !micCheck?.checked || isTearingDown) {
+  if (generation !== microphoneCaptureGeneration || !renderstreaming || !mayGoLive() || !micCheck?.checked) {
     capturedStream.getTracks().forEach(track => track.stop());
     return;
   }
@@ -1482,7 +1426,7 @@ async function startMicrophoneInternal(generation) {
       });
       await liveMicOutput.start();
       if (generation !== microphoneCaptureGeneration) return;
-      if (!micCheck.checked || !mayGoLive() || isTearingDown) {
+      if (!micCheck.checked || !mayGoLive()) {
         stopMicrophone();
         return;
       }
@@ -1505,7 +1449,7 @@ async function startMicrophoneInternal(generation) {
 async function ensureMicrophoneTrackAttached() {
   // The last gate before anything of the guest's reaches the wire. Every caller checks first; this
   // is here so that no future one has to be trusted to.
-  if (!renderstreaming || !localAudioTrack || !mayGoLive() || !micCheck?.checked || isTearingDown) {
+  if (!renderstreaming || !localAudioTrack || !mayGoLive() || !micCheck?.checked) {
     return;
   }
 
@@ -1572,7 +1516,7 @@ function updateMicState() {
  * in the green room - not a mute, but a microphone that was never opened.
  */
 function mayGoLive() {
-  return (greenRoomAdmitted ?? !isGreenRoomGuest) && hostMicrophoneAllowed;
+  return (greenRoomAdmitted ?? (!renderstreaming && !isGreenRoomGuest)) && hostMicrophoneAllowed;
 }
 
 /**
@@ -1651,7 +1595,7 @@ async function startWebcamInternal(generation) {
   }
 
   // The checkbox can be cleared while the browser permission prompt is open.
-  if (generation !== webcamCaptureGeneration || !webcamCheck?.checked || isTearingDown) {
+  if (generation !== webcamCaptureGeneration || !webcamCheck?.checked) {
     capturedStream.getTracks().forEach(track => track.stop());
     updateWebcamState();
     return;
@@ -1667,7 +1611,7 @@ async function startWebcamInternal(generation) {
     if (localVideoTrack === capturedTrack) void setWebcamEnabled(false);
   }, { once: true });
   await requestHighestWebcamResolution(capturedTrack);
-  if (localVideoTrack !== capturedTrack || !webcamCheck?.checked || isTearingDown) return;
+  if (localVideoTrack !== capturedTrack || !webcamCheck?.checked) return;
   capturedTrack.contentHint = 'detail';
 
   if (webcamPreview) {
@@ -1797,6 +1741,7 @@ function stopWebcam() {
 
 if (micCheck) {
   micCheck.addEventListener('change', async () => {
+    micPreferenceChanged = true;
     await setMicEnabled(micCheck.checked);
     if (canPreviewMic()) void localMicPreview?.start();
   });
@@ -1841,64 +1786,25 @@ function sanitizeUsername(value) {
   return (value || '').trim().toLowerCase().replace(/[^a-z]/g, '');
 }
 
-function restoreUsername() {
-  const saved = window.localStorage.getItem('lg_username') || '';
-  if (saved) {
-    usernameInput.value = sanitizeUsername(saved);
-  }
-  usernameInput.addEventListener('input', () => {
-    usernameInput.value = sanitizeUsername(usernameInput.value);
+async function setupAdmission(signal) {
+  const result = await admissionFetch(isGreenRoomGuest ? '/admission/guest/preview' : '/admission/cast', {
+    signal, method: 'POST', body: JSON.stringify({ key: admissionKey, preview: true })
   });
-}
-
-function saveUsername(value) {
-  window.localStorage.setItem('lg_username', value);
-}
-
-async function setupAdmission() {
-  const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-  if (params.has('cast')) {
-    admissionKind = 'cast';
-    admissionKey = params.get('cast') || '';
-    try {
-      const result = await admissionFetch('/admission/cast', {
-        method: 'POST',
-        body: JSON.stringify({ key: admissionKey }),
-      });
-      admissionIdentity = result.identity;
-      admissionToken = result.token;
-      usernameInput.value = sanitizeUsername(result.identity.username);
-      usernameInput.readOnly = false;
-      // Apply the pass's initial choice once; join/reconnect keeps the user's later toggle.
-      await setMicEnabled(result.identity.microphoneEnabledByDefault !== false);
-      joinButton.disabled = false;
-      setStatusMessage('');
-    } catch (error) {
-      disableAdmission(error);
-    }
-  } else if (params.has('guest')) {
-    admissionKind = 'guest';
-    isGreenRoomGuest = true;
-    admissionKey = params.get('guest') || '';
-    usernameInput.readOnly = true;
-    joinButton.textContent = 'Enter green room';
-    try {
-      const result = await admissionFetch('/admission/guest/preview', {
-        method: 'POST',
-        body: JSON.stringify({ key: admissionKey }),
-      });
-      admissionIdentity = result.identity;
-      usernameInput.value = sanitizeUsername(result.identity.username);
-      joinButton.disabled = false;
-      setStatusMessage(
-        'You can watch from the green room. Your microphone stays off air until a cast member brings you in.');
-    } catch (error) {
-      disableAdmission(error);
-    }
-  } else {
-    disableAdmission(new Error('This page requires a private cast or guest access link.'));
+  if (signal?.aborted) return;
+  admissionIdentity = result.identity;
+  usernameInput.value = sanitizeUsername(result.identity.username);
+  usernameInput.readOnly = isGreenRoomGuest || join.phase !== 'idle';
+  if (!isGreenRoomGuest && !micPreferenceChanged) {
+    await setMicEnabled(result.identity.microphoneEnabledByDefault !== false);
   }
-
+  // Initialize Chromium's WebRTC engine once, before the click. No offer,
+  // device capture or network candidates are needed for this warm-up.
+  if (window.requestIdleCallback && window.RTCPeerConnection) {
+    window.requestIdleCallback(() => {
+      if (join.phase !== 'idle') return;
+      try { new RTCPeerConnection({ iceServers: [] }).close(); } catch { /* real join reports failure */ }
+    });
+  }
 }
 
 async function admissionFetch(path, init = {}) {
@@ -1909,7 +1815,7 @@ async function admissionFetch(path, init = {}) {
   });
   const payload = await response.json();
   if (!response.ok) {
-    throw new Error(payload.error || 'Access could not be verified.');
+    throw Object.assign(new Error(payload.error || 'Access could not be verified.'), { denied: response.status === 403 });
   }
   return payload;
 }
@@ -1917,9 +1823,8 @@ async function admissionFetch(path, init = {}) {
 function disableAdmission(error) {
   admissionKind = null;
   admissionKey = '';
-  admissionToken = '';
-  joinButton.disabled = true;
-  setStatusMessage(error instanceof Error ? error.message : String(error));
+  closeSession();
+  enter('invalid', error instanceof Error ? error.message : String(error));
 }
 
 /** @type {RTCStatsReport} */

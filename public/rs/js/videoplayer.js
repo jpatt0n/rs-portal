@@ -5,6 +5,7 @@ const INPUT_HEALTH_PROBE = 'URS_INPUT_HEALTH';
 const INPUT_READY = 'URS_INPUT_READY';
 const INPUT_NEEDS_BOOTSTRAP = 'URS_INPUT_NEEDS_BOOTSTRAP';
 const INPUT_HEALTH_INTERVAL_MS = 1000;
+const INPUT_BOOTSTRAP_INTERVAL_MS = 100;
 const KEYBOARD_CAPTURE_HINT_MS = 8000;
 
 function getBasePath() {
@@ -541,6 +542,7 @@ export class VideoPlayer {
       return;
     }
     if (this.inputSenderChannel) {
+      this.inputRemoting?.stopSending();
       this._stopInputHealthChecks();
       if (this.inputSenderChannel.removeEventListener) {
         this.inputSenderChannel.removeEventListener('open', this._onOpenInputSenderChannelHandler);
@@ -582,11 +584,9 @@ export class VideoPlayer {
     if (!this.inputRemoting || !channel) {
       return;
     }
-    await new Promise(resolve => setTimeout(resolve, 100));
-    if (channel !== this.inputSenderChannel || channel.readyState !== 'open') {
-      return;
-    }
-    this.inputRemoting.startSending();
+    if (channel.readyState !== 'open') return;
+    // Wait for Unity to confirm it has bound this channel before sending
+    // device descriptions. Otherwise it can miss part of the initial batch.
     // Joining gives the video normal keyboard focus. Rebinding an input channel must
     // not steal it from the receiver's settings or another page control.
     if (document.activeElement === document.body) this.videoElement.focus();
@@ -609,11 +609,20 @@ export class VideoPlayer {
   _onInputSenderChannelMessage(event) {
     if (event.data === INPUT_READY) {
       this.inputReady = true;
+      this.onInputReady?.();
       return;
     }
     if (event.data === INPUT_NEEDS_BOOTSTRAP) {
+      const channel = this.inputSenderChannel;
+      if (!channel || channel.readyState !== 'open') return;
+      // startSending is idempotent even when several probes were in flight.
+      // A previously confirmed receiver that lost devices needs a fresh batch.
+      if (this.inputReady) this.inputRemoting.resendDevices();
+      else this.inputRemoting.startSending();
       this.inputReady = false;
-      this.inputRemoting?.resendDevices();
+      this._sendInputFocus(this.sender.inputCaptured);
+      this._sendPointerScreenEdge(this.sender.pointerScreenEdge);
+      channel.send(INPUT_HEALTH_PROBE);
     }
   }
 
@@ -624,15 +633,18 @@ export class VideoPlayer {
         this._stopInputHealthChecks();
         return;
       }
+      // The first packets can precede Unity binding the incoming channel.
+      // Confirm pairing promptly, then return to the steady health cadence.
       channel.send(INPUT_HEALTH_PROBE);
+      this.inputHealthTimer = setTimeout(sendProbe,
+        this.inputReady ? INPUT_HEALTH_INTERVAL_MS : INPUT_BOOTSTRAP_INTERVAL_MS);
     };
     sendProbe();
-    this.inputHealthTimer = setInterval(sendProbe, INPUT_HEALTH_INTERVAL_MS);
   }
 
   _stopInputHealthChecks() {
     if (this.inputHealthTimer != null) {
-      clearInterval(this.inputHealthTimer);
+      clearTimeout(this.inputHealthTimer);
       this.inputHealthTimer = null;
     }
   }

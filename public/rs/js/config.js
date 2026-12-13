@@ -22,9 +22,10 @@ function buildAssetPath(basePath, relativePath) {
   return basePath ? `${basePath}${relativePath}` : relativePath;
 }
 
-export async function getServerConfig() {
+export async function getServerConfig(signal) {
   const protocolEndPoint = signalingBaseUrl + '/config';
-  const createResponse = await fetch(protocolEndPoint);
+  const createResponse = await fetch(protocolEndPoint, { signal, cache: 'no-store' });
+  if (!createResponse.ok) throw new Error('Studio unavailable');
   return await createResponse.json();
 }
 

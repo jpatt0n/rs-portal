@@ -153,20 +153,23 @@ export class WebSocketSignaling extends EventTarget {
   constructor(interval = 1000) {
     super();
     this.interval = interval;
-    this.sleep = msec => new Promise(resolve => setTimeout(resolve, msec));
-
     const websocketUrl = getWebSocketUrl();
     const websocketLogUrl = websocketUrl.split('?')[0];
     this.websocket = new WebSocket(websocketUrl);
     this.connectionId = null;
 
+    this.opened = new Promise((resolve, reject) => {
+      this.websocket.addEventListener('open', () => resolve(), { once: true });
+      const failed = () => reject(new Error('Studio connection failed.'));
+      this.websocket.addEventListener('error', failed, { once: true });
+      this.websocket.addEventListener('close', failed, { once: true });
+    });
     this.websocket.onopen = () => {
-      this.isWsOpen = true;
       Logger.info(`[signaling] WebSocket opened url=${websocketLogUrl}`);
     };
 
     this.websocket.onclose = (event) => {
-      this.isWsOpen = false;
+      this.dispatchEvent(new CustomEvent('unavailable', { detail: event.code }));
       Logger.warn(
         `[signaling] WebSocket closed code=${event.code} reason=${event.reason || '(none)'} wasClean=${event.wasClean} url=${websocketLogUrl}`
       );
@@ -192,6 +195,9 @@ export class WebSocketSignaling extends EventTarget {
       Logger.log(msg);
 
       switch (msg.type) {
+        case "error":
+          this.dispatchEvent(new CustomEvent('unavailable', { detail: msg.message }));
+          break;
         case "connect":
           this.dispatchEvent(new CustomEvent('connect', { detail: msg }));
           break;
@@ -214,16 +220,12 @@ export class WebSocketSignaling extends EventTarget {
   }
 
   async start() {
-    while (!this.isWsOpen) {
-      await this.sleep(100);
-    }
+    await this.opened;
   }
 
   async stop() {
     this.websocket.close();
-    while (this.isWsOpen) {
-      await this.sleep(100);
-    }
+
   }
 
   createConnection(connectionId) {

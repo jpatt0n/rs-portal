@@ -42,7 +42,7 @@ export default class Peer extends EventTarget {
 
     this.pc.oniceconnectionstatechange = () => {
       _this.log(`iceConnectionState changed:${_this.pc.iceConnectionState}`);
-      if (_this.pc.iceConnectionState === 'disconnected') {
+      if (['disconnected', 'failed'].includes(_this.pc.iceConnectionState)) {
         this.dispatchEvent(new Event('disconnect'));
       }
     };
