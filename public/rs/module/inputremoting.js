@@ -168,7 +168,7 @@ export class InputRemoting {
     if (this._subscribers == null)
       return;
 
-    let msg = null;
+    let msg;
     switch (change) {
       case InputDeviceChange.Added:
         msg = NewDeviceMsg.Create(device);

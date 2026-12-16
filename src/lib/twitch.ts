@@ -9,30 +9,20 @@ const OVERRIDE = import.meta.env.VITE_TWITCH_LIVE_OVERRIDE as
   | "disabled"
   | undefined
 
+const clientId = import.meta.env.VITE_TWITCH_CLIENT_ID
+const accessToken = import.meta.env.VITE_TWITCH_ACCESS_TOKEN
+
+function initialStatus(): LiveStatus {
+  if (!ENABLED) return "disabled"
+  if (OVERRIDE === "live" || OVERRIDE === "offline") return OVERRIDE
+  return clientId && accessToken ? "checking" : "disabled"
+}
+
 export function useTwitchLiveStatus(channel: string) {
-  const [status, setStatus] = useState<LiveStatus>(
-    ENABLED ? "checking" : "disabled"
-  )
+  const [status, setStatus] = useState<LiveStatus>(initialStatus)
 
   useEffect(() => {
-    if (!ENABLED) {
-      setStatus("disabled")
-      return
-    }
-
-    if (OVERRIDE === "live" || OVERRIDE === "offline") {
-      setStatus(OVERRIDE)
-      return
-    }
-
-    const clientId = import.meta.env.VITE_TWITCH_CLIENT_ID
-    // For production, mint tokens server-side to avoid exposing secrets in the client.
-    const accessToken = import.meta.env.VITE_TWITCH_ACCESS_TOKEN
-
-    if (!clientId || !accessToken) {
-      setStatus("disabled")
-      return
-    }
+    if (initialStatus() !== "checking") return
 
     let cancelled = false
 
@@ -56,7 +46,7 @@ export function useTwitchLiveStatus(channel: string) {
         if (!cancelled) {
           setStatus(data?.data?.length ? "live" : "offline")
         }
-      } catch (error) {
+      } catch {
         if (!cancelled) {
           setStatus("error")
         }

@@ -33,6 +33,6 @@
 - Pass `--check` (bash) or `-Check` (PowerShell) to report drift and exit non-zero without writing — use this before shipping a portal build.
 
 ## Deployment + runtime context
-- Build with `npm run build` and upload `dist/` to cPanel (see `DEPLOYMENT.md` for `.htaccess` SPA routing).
+- Use the Node release in `.nvmrc`, `npm ci --ignore-scripts`, `npm run lint` and `npm run build`. A push to main deploys the receiver release before the site. See `DEPLOYMENT.md`.
 - The portal is static hosting; the signaling/WebRTC server runs on the Azure VM (reverse-proxied at `stream.renderedsenseless.com`).
 - The Unity app (Lawgiven) is the RenderStreaming host that the portal connects to via WebRTC.

@@ -1,12 +1,26 @@
 # Rendered Senseless Portal Deployment
 
+## Prepare the receiver
+
+Keep this checkout beside `UnityRenderStreaming`. The shared setup in
+`../UnityRenderStreaming/WebApp/DEVELOPMENT.md` checks the Node pin and
+compares both receiver trees byte for byte before installing. After pulling
+changes to the WebApp, run its setup script before launching the host.
+
+Make receiver changes in UnityRenderStreaming. Run
+`./scripts/sync-renderstreaming-client.ps1 -Check` on Windows or
+`./scripts/sync-renderstreaming-client.sh --check` on macOS and Linux.
+Omit the check flag to copy intended edits into the portal, then review the
+diff. Update `src/pages/Access.tsx` separately for markup changes.
+
 ## Build locally
-1. Install dependencies:
+1. Use the Node release in `.nvmrc` and install the lockfile.
    ```bash
-   npm install
+   npm ci --ignore-scripts
    ```
-2. Build the static site:
+2. Check and build the site.
    ```bash
+   npm run lint
    npm run build
    ```
 3. Push to `main`. `.github/workflows/deploy.yml` builds and deploys over FTPS

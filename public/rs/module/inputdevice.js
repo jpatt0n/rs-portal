@@ -293,7 +293,7 @@ export class KeyboardState extends IInputState {
     } else {
       this.keys = state.keys;
     }
-    let value = false;
+    let value;
     switch(event.type) {
       case 'keydown':
         value = true;

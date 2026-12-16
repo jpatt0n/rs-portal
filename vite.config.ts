@@ -8,7 +8,7 @@ import tailwindcss from '@tailwindcss/vite'
 function receiverVersion(directory: string): string {
   const hash = createHash('sha256')
   function visit(relative: string) {
-    for (const entry of readdirSync(path.join(directory, relative), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    for (const entry of readdirSync(path.join(directory, relative), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
       const file = path.posix.join(relative, entry.name)
       if (entry.isDirectory()) visit(file)
       else hash.update(file).update('\0').update(readFileSync(path.join(directory, file))).update('\0')
@@ -19,7 +19,7 @@ function receiverVersion(directory: string): string {
 }
 
 export default defineConfig(({ command }) => {
-  const receiverDirectory = path.resolve(__dirname, 'public/rs')
+  const receiverDirectory = path.resolve(import.meta.dirname, 'public/rs')
   const receiverBasePath = command === 'build' ? `/rs/releases/${receiverVersion(receiverDirectory)}` : '/rs'
   let outputDirectory: string
   return {
@@ -38,7 +38,7 @@ export default defineConfig(({ command }) => {
     }],
     resolve: {
       alias: {
-        '@': path.resolve(__dirname, './src'),
+        '@': path.resolve(import.meta.dirname, './src'),
       },
     },
   }

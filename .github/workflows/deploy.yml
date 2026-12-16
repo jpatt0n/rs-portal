@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: read
+
 concurrency:
   group: production-deploy
   cancel-in-progress: false
@@ -15,17 +18,22 @@ jobs:
       FTPS_HOST: az1-ts3.a2hosting.com
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: "20"
+          node-version-file: .nvmrc
           cache: "npm"
           cache-dependency-path: package-lock.json
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci --ignore-scripts
+
+      - name: Lint
+        run: npm run lint
 
       - name: Build
         run: npm run build
@@ -38,7 +46,7 @@ jobs:
       # Each release owns its FTP state, so deploying the next version does not
       # delete receiver modules still in use by an open browser session.
       - name: Deploy receiver release first
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.6
+        uses: SamKirkland/FTP-Deploy-Action@110f9186c050f71550953127052e77650219c287 # v4.4.0
         with:
           server: ${{ env.FTPS_HOST }}
           security: strict
@@ -50,7 +58,7 @@ jobs:
           server-dir: ${{ secrets.FTP_DEST }}rs/releases/${{ steps.receiver.outputs.version }}/
 
       - name: Deploy via FTP
-        uses: SamKirkland/FTP-Deploy-Action@v4.3.6
+        uses: SamKirkland/FTP-Deploy-Action@110f9186c050f71550953127052e77650219c287 # v4.4.0
         with:
           server: ${{ env.FTPS_HOST }}
           security: strict

@@ -2,3 +2,12 @@
 # would otherwise check out as CRLF, and Linux/CI fails on the shebang with
 # "bad interpreter: /usr/bin/env bash^M".
 *.sh text eol=lf
+
+# Keep mirrored receiver bytes and release hashes identical on Windows and Unix.
+public/rs/**/*.js text eol=lf
+public/rs/**/*.html text eol=lf
+public/rs/**/*.css text eol=lf
+
+# Preserve the vendored bytes from the receiver lockfile.
+public/rs/receiver/rnnoise/* -text -eol
+public/rs/vendor/* -text -eol
