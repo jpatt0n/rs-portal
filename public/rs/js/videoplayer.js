@@ -622,7 +622,8 @@ export class VideoPlayer {
       this.inputReady = false;
       this._sendInputFocus(this.sender.inputCaptured);
       this._sendPointerScreenEdge(this.sender.pointerScreenEdge);
-      channel.send(INPUT_HEALTH_PROBE);
+      // The health timer sends the next probe. Answering each reply with another
+      // probe would multiply messages for as long as the host stays unpaired.
     }
   }
 

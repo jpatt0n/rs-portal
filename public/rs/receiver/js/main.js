@@ -567,9 +567,9 @@ async function connect(state) {
         videoPlayer.addTrack(data.track);
         if (data.track.kind !== 'video' || join !== state) return;
         setStatusMessage('Receiving video…');
-        const video = videoPlayer.videoElement;
-        if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(resolve);
-        else video.addEventListener('playing', resolve, { once: true });
+        // Video frame callbacks wait for page rendering, which stops in a background
+        // tab. A queued player may have switched away, so wait for playback instead.
+        videoPlayer.videoElement.addEventListener('playing', resolve, { once: true });
       };
 
       session.start().then(() => {
