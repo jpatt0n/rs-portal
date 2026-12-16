@@ -4,6 +4,7 @@ import { VideoPlayer } from "../../js/videoplayer.js";
 import { RenderStreaming } from "../../module/renderstreaming.js";
 import { Signaling, WebSocketSignaling } from "../../module/signaling.js";
 import { attachLevelMeter, installMicPreview } from "./mic-check.js";
+import { installMicSettings } from "./mic-settings.js";
 import { createMicrophoneOutput } from "./microphone-output.js";
 import { installLatencyProbe } from "../../js/latencyprobe.js";
 import { configureVideoReceiver, getVideoJitterBufferTarget } from "../../js/receiverlatency.js";
@@ -67,13 +68,10 @@ const usernameInput = document.getElementById('usernameInput');
 const micCheck = document.getElementById('micCheck');
 const audioSelect = document.querySelector('select#audioSource');
 const micGain = document.getElementById('micGain');
-const micGainValue = document.getElementById('micGainValue');
 const micLevel = document.getElementById('micLevel');
 const micLevelReadout = document.getElementById('micLevelReadout');
 const hearMic = document.getElementById('hearMic');
-const MIC_GAIN_STORAGE_KEY = 'lawgiven.micGain';
 const audioToolsSupported = typeof window.AudioContext === 'function';
-const micVolume = () => micGain && audioToolsSupported ? Number(micGain.value) / 100 : 1;
 let liveMicOutput = null;
 let stopLiveMicMeter = null;
 let waitingBriefingData = null;
@@ -81,28 +79,17 @@ let waitingBriefingDismissed = false;
 let waitingBriefingTab = 'roles';
 let waitingBriefingRoleId = '';
 
-function restoreMicGain() {
-  if (!micGain) return;
-  try {
-    const raw = window.localStorage.getItem(MIC_GAIN_STORAGE_KEY);
-    if (raw !== null && raw !== '') {
-      const saved = Number(raw);
-      if (Number.isFinite(saved) && saved >= 0 && saved <= 200) {
-        micGain.value = String(Math.round(saved / 5) * 5);
-      }
-    }
-  } catch {
-    // Ignore storage errors in restricted contexts.
-  }
-  const label = micGain.value + '%';
-  if (micGainValue) micGainValue.value = label;
-  micGain.setAttribute('aria-valuetext', label);
-}
-
-restoreMicGain();
+const filterConfig = getRNNoiseConfiguration();
+const micSettings = installMicSettings(audioSelect, filterConfig, audioToolsSupported, values => {
+  localMicPreview?.update(values);
+  liveMicOutput?.update(values);
+});
 
 const localMicPreview = hearMic && audioToolsSupported ? installMicPreview({
   listen: hearMic,
+  record: document.getElementById('micRecord'),
+  play: document.getElementById('micReplay'),
+  testStatus: document.getElementById('micTakeStatus'),
   meter: micLevel,
   readout: micLevelReadout,
   status: document.getElementById('micTestStatus'),
@@ -114,19 +101,7 @@ if (hearMic && !audioToolsSupported) {
   micGain.disabled = true;
   document.getElementById('micTestStatus').textContent = 'This browser does not support microphone testing or volume adjustment.';
 }
-micGain?.addEventListener('input', () => {
-  const volume = micVolume();
-  const label = micGain.value + '%';
-  if (micGainValue) micGainValue.value = label;
-  micGain.setAttribute('aria-valuetext', label);
-  try {
-    window.localStorage.setItem(MIC_GAIN_STORAGE_KEY, micGain.value);
-  } catch {
-    // Ignore storage errors in restricted contexts.
-  }
-  localMicPreview?.setVolume(volume);
-  liveMicOutput?.setVolume(volume);
-});
+micSettings.restore();
 const videoPlayer = new VideoPlayer();
 if (new URLSearchParams(window.location.search).has('latencyProbe')) {
   installLatencyProbe(videoPlayer, connectedTools,
@@ -263,7 +238,7 @@ if (mouseSensitivityNumber) {
   });
 }
 
-for (const control of [mouseSensitivityRange, mouseSensitivityNumber, micGain]) {
+for (const control of [mouseSensitivityRange, mouseSensitivityNumber, micGain, document.getElementById('micOptions')]) {
   control?.addEventListener('keydown', event => event.stopPropagation());
   control?.addEventListener('keyup', event => event.stopPropagation());
 }
@@ -1290,6 +1265,9 @@ async function populateInputs(select, kind, name) {
     select.add(new Option(device.label || `${name} ${select.length}`, device.deviceId));
   }
   if (selected && devices.some(device => device.deviceId === selected)) select.value = selected;
+  else if (kind === 'audioinput' && selected && selected !== 'default') {
+    select.dispatchEvent(new Event('change'));
+  }
 }
 
 function updateWebcamState() {
@@ -1326,8 +1304,8 @@ function updateWebcamState() {
 let localAudioRawStream = null;
 let localAudioTrack = null;
 
-function buildMicrophoneOutput(stream, onFallback) {
-  return createMicrophoneOutput(stream, getRNNoiseConfiguration(), micVolume(), onFallback);
+function buildMicrophoneOutput(stream) {
+  return createMicrophoneOutput(stream, filterConfig, micSettings.values(), micSettings.report);
 }
 
 async function startMicrophone() {
@@ -1342,7 +1320,7 @@ async function openMicrophoneStream() {
   const supported = navigator.mediaDevices?.getSupportedConstraints?.() ?? {};
   const preferences = {
     echoCancellation: supported.echoCancellation ? true : undefined,
-    noiseSuppression: supported.noiseSuppression ? !getRNNoiseConfiguration().enabled : undefined,
+    noiseSuppression: supported.noiseSuppression ? !audioToolsSupported : undefined,
     autoGainControl: supported.autoGainControl ? false : undefined,
     channelCount: supported.channelCount ? 1 : undefined,
     sampleRate: supported.sampleRate ? 48000 : undefined,
@@ -1404,10 +1382,7 @@ async function startMicrophoneInternal(generation) {
 
   try {
     if (audioToolsSupported) {
-      liveMicOutput = buildMicrophoneOutput(capturedStream, error => {
-        console.warn('[RNNoise] Using direct microphone audio:', error);
-        setStatusMessage('RNNoise fallback active: using direct microphone audio.');
-      });
+      liveMicOutput = buildMicrophoneOutput(capturedStream);
       await liveMicOutput.start();
       if (generation !== microphoneCaptureGeneration) return;
       if (!micCheck.checked || !mayGoLive()) {
@@ -1733,9 +1708,10 @@ if (micToggleButton) {
 if (audioSelect) {
   audioSelect.addEventListener('change', async () => {
     localMicPreview?.stop();
-    if (canPreviewMic()) void localMicPreview?.start();
     // Retire the old device even while muted; unmuting must use the newly selected input.
     stopMicrophone();
+    micSettings.restore();
+    if (canPreviewMic()) void localMicPreview?.start();
     if (micCheck?.checked && mayGoLive()) {
       await startMicrophone();
     }

@@ -11,3 +11,4 @@ public/rs/**/*.css text eol=lf
 # Preserve the vendored bytes from the receiver lockfile.
 public/rs/receiver/rnnoise/* -text -eol
 public/rs/vendor/* -text -eol
+public/rs/receiver/filters/** -text -eol

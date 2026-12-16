@@ -21,17 +21,26 @@ async function fetchWasmBinary(url, signal) {
   if (!response.ok) {
     throw new Error(`Failed to load RNNoise wasm from ${url}.`);
   }
-  return await response.arrayBuffer();
+  const bytes = await response.arrayBuffer();
+  // A server may answer a missing binary with the portal's HTML.
+  if (!WebAssembly.validate(bytes)) throw new Error('Invalid RNNoise binary.');
+  return bytes;
 }
-
 
 export async function createRnnoiseNode(context, config, signal) {
   if (!supportsRnnoiseAudioWorklet()) throw new Error('AudioWorklet is unavailable.');
   await context.audioWorklet.addModule(config.workletPath);
   const useSimd = config.preferSimd !== false && supportsWasmSimd();
-  const wasmPath = useSimd && config.simdWasmPath ? config.simdWasmPath : config.wasmPath;
-  const wasmBinary = await fetchWasmBinary(wasmPath, signal);
-  if (signal.aborted) throw new Error('Microphone closed.');
+  let wasmBinary;
+  if (useSimd && config.simdWasmPath) {
+    try {
+      wasmBinary = await fetchWasmBinary(config.simdWasmPath, signal);
+    } catch (error) {
+      if (signal.aborted || !config.wasmPath) throw error;
+    }
+  }
+  wasmBinary ??= await fetchWasmBinary(config.wasmPath, signal);
+  signal.throwIfAborted();
   return new AudioWorkletNode(context, RNNOISE_WORKLET_PROCESSOR_NAME, {
     channelCount: 1,
     channelCountMode: 'explicit',

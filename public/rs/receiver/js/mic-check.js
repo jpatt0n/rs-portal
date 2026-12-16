@@ -1,3 +1,5 @@
+import { installTake } from './mic-take.js';
+
 const MONITOR_DELAY_SECONDS = 0.5;
 const READY_STATUS_TEXT = 'Please use headphones.\n500ms delay on "Hear myself".';
 
@@ -69,7 +71,7 @@ export function resetMeter(meter, readout = null) {
   if (readout) readout.textContent = 'Idle';
 }
 
-export function installMicPreview({ listen, meter, readout = null, status, permissionRequest, openStream, createOutput }) {
+export function installMicPreview({ listen, record, play, testStatus, meter, readout = null, status, permissionRequest, openStream, createOutput }) {
   let preview = null;
 
   function disconnectMonitor(current) {
@@ -93,7 +95,6 @@ export function installMicPreview({ listen, meter, readout = null, status, permi
     if (!current?.output) return;
     const { signal, context } = current.output;
     if (enabled && !current.monitoring) {
-      if (context.state === 'suspended') void context.resume().catch(() => {});
       if (typeof context.createDelay === 'function') {
         const delay = context.createDelay(1);
         delay.delayTime.value = MONITOR_DELAY_SECONDS;
@@ -119,6 +120,7 @@ export function installMicPreview({ listen, meter, readout = null, status, permi
     const previous = preview;
     preview = null;
     if (previous) {
+      previous.take?.close();
       disconnectMonitor(previous);
       previous.stopMeter?.();
       previous.stream?.getTracks().forEach(track => track.stop());
@@ -158,7 +160,7 @@ export function installMicPreview({ listen, meter, readout = null, status, permi
         if (preview === current) stop('Microphone disconnected. Choose another input.');
       });
 
-      const output = createOutput(stream, error => console.warn('[RNNoise] Using direct microphone audio:', error));
+      const output = createOutput(stream);
       current.output = output;
       if (output.context.state === 'suspended') {
         status.textContent = 'Click anywhere or tap Hear myself to activate the meter.';
@@ -167,6 +169,7 @@ export function installMicPreview({ listen, meter, readout = null, status, permi
       if (preview !== current) return;
 
       current.stopMeter = attachLevelMeter(output.signal, output.context, meter, readout);
+      if (record && play) current.take = installTake(output, record, play, testStatus, () => setMonitoring(current, false));
       setMonitoring(current, false);
     } catch (error) {
       if (preview === current) {
@@ -177,21 +180,15 @@ export function installMicPreview({ listen, meter, readout = null, status, permi
     }
   }
 
-  // Browsers with autoplay restrictions can suspend an AudioContext until the first gesture.
-  function resumeFromGesture() {
-    const context = preview?.output?.context;
-    if (context?.state === 'suspended') void context.resume().catch(() => {});
-  }
-  document.addEventListener('click', resumeFromGesture, true);
-  document.addEventListener('keydown', resumeFromGesture, true);
-
   listen.addEventListener('click', () => {
     const current = preview;
     if (!current?.output || listen.disabled) return;
+    current.take?.cancel();
     setMonitoring(current, !current.monitoring);
   });
 
   document.addEventListener('visibilitychange', () => {
+    if (document.hidden) preview?.take?.cancel();
     if (document.hidden && preview?.monitoring) {
       setMonitoring(preview, false);
     }
@@ -202,6 +199,8 @@ export function installMicPreview({ listen, meter, readout = null, status, permi
   return {
     start,
     stop,
-    setVolume(value) { preview?.output?.setVolume(value); },
+    update(settings) {
+      preview?.output?.update(settings);
+    },
   };
 }

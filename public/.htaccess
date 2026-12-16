@@ -13,7 +13,7 @@
   # Keep RenderStreaming assets fresh to avoid mixed old/new JS module caches.
   SetEnvIf Request_URI "^/rs/" RS_ASSET=1
   # A different worklet or binary produces a new release directory.
-  SetEnvIf Request_URI "^/rs/releases/[a-f0-9]{16}/receiver/rnnoise/rnnoise(_simd)?\.wasm$" !RS_ASSET RS_NOISE_RELEASE=1
+  SetEnvIf Request_URI "^/rs/releases/[a-f0-9]{16}/receiver/(rnnoise/rnnoise(_simd)?\.wasm|filters/.+)$" !RS_ASSET RS_NOISE_RELEASE=1
   Header set Cache-Control "public, max-age=31536000, immutable" env=RS_NOISE_RELEASE
   Header always set Cache-Control "no-store, no-cache, must-revalidate" env=RS_ASSET
   Header always set Pragma "no-cache" env=RS_ASSET
