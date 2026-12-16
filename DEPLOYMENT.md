@@ -63,8 +63,7 @@ its relative imports would still use the cached, unversioned URLs.
 [public/.htaccess](public/.htaccess) is the source of truth for the production
 rewrite and cache headers. Vite copies the file to the root of dist. An
 `/access` refresh must resolve to the latest HTML. Verify that the current
-release's `receiver/rnnoise/rnnoise.wasm` and `rnnoise_simd.wasm` both return
-`application/wasm`. These two versioned assets can be reused across rehearsals.
+release's `receiver/js/microphone-output.js` and `receiver/js/mic-recorder.js` return JavaScript. Voice isolation runs on the Unity host.
 The directory hash changes whenever the receiver's bytes change.
 
 ## Twitch live status

@@ -491,41 +491,17 @@ body.rs-app:is([data-state="ready"], [data-state="disconnected"]) #overlay {
   transform: rotate(45deg);
 }
 #micOptions[open] summary::after { transform: translateY(4px) rotate(225deg); }
-#micModeSummary { margin-left: auto; text-align: right; color: var(--rs-mint); }
-#micFilterStatus, #micModeSummary[data-fallback="true"] { color: var(--rs-amber); }
-#micFilterStatus { font: 500 13px/1.35 var(--rs-font); }
-#micOptions [hidden], #micFilterStatus[hidden], #connectedMediaSettings .mic-take { display: none; }
-
+#micAudioStatus { font: 500 13px/1.35 var(--rs-font); color: var(--rs-amber); }
+#micAudioStatus[hidden], #connectedMediaSettings #micOptions, #connectedMediaSettings .mic-hint { display: none; }
 .mic-options-body { padding-top: 10px; }
-#mediaSettings #micMode { height: 38px; margin: 5px 0; min-width: 0; font-size: 13px; background: var(--rs-surface-raised); }
 .mic-hint { color: var(--rs-muted); font-size: 12px; }
-#micDynamics { padding-top: 7px; }
-#mediaSettings .mic-setting {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  min-height: 30px;
-  cursor: pointer;
-  color: var(--rs-ink);
-  font: inherit;
-}
-#mediaSettings .mic-setting input {
-  appearance: auto;
-  width: 16px;
-  height: 16px;
-  margin: 0;
-  accent-color: var(--rs-mint);
-  cursor: pointer;
-}
-
-.mic-take { margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--rs-border); }
 .mic-take-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
 #mediaSettings .mic-take-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 7px; flex: 1 0 auto; }
 #micRecord::before { content: ""; border-radius: 50%; width: 8px; height: 8px; background: var(--rs-red); }
 #micReplay::before { content: ""; border: 5px solid transparent; border-left: 8px solid var(--rs-mint); border-right: none; }
 
 @media (pointer: coarse) {
-  #micOptions summary, #mediaSettings .mic-setting, #mediaSettings .mic-take-actions button { min-height: 44px; }
+  #micOptions summary, #mediaSettings .mic-take-actions button { min-height: 44px; }
 }
 
 

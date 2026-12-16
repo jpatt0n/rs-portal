@@ -169,7 +169,16 @@ export function installMicPreview({ listen, record, play, testStatus, meter, rea
       if (preview !== current) return;
 
       current.stopMeter = attachLevelMeter(output.signal, output.context, meter, readout);
-      if (record && play) current.take = installTake(output, record, play, testStatus, () => setMonitoring(current, false));
+      if (record && play) {
+        try {
+          await output.context.audioWorklet.addModule(new URL('./mic-recorder.js', import.meta.url).href);
+          if (preview !== current) return;
+          current.take = installTake(output, record, play, testStatus, () => setMonitoring(current, false));
+        } catch {
+          if (preview !== current) return;
+          testStatus.textContent = 'Recording unavailable in this browser.';
+        }
+      }
       setMonitoring(current, false);
     } catch (error) {
       if (preview === current) {

@@ -1,5 +1,5 @@
 // Preview only. Play one local take through the same graph as the mic, with
-// the physical source disconnected. A new mode can replay the identical take.
+// the physical source disconnected. The host has not isolated this audio.
 export function installTake(output, record, play, status, stopListening) {
   const { context, source, input, signal } = output;
   let take = null;
@@ -29,7 +29,7 @@ export function installTake(output, record, play, status, stopListening) {
       source.disconnect(node);
     }
     node.disconnect();
-    show(take ? 'Replay with any mic setting.' : 'Record up to 6 seconds on this device.');
+    show(take ? 'Replay your local mic before host cleanup.' : 'Record up to 6 seconds on this device.');
   }
 
   function capture() {
@@ -68,7 +68,7 @@ export function installTake(output, record, play, status, stopListening) {
     if (action) { cancel(); return; }
     if (!take) return;
     stopListening();
-    // Silence at either end lets the selected worklet drain its previous input.
+    // Leave a short pause on either side of playback.
     const pad = Math.ceil(context.sampleRate * 0.12);
     const buffer = context.createBuffer(1, take.length + 2 * pad, context.sampleRate);
     buffer.copyToChannel(take, 0, pad);
@@ -80,7 +80,7 @@ export function installTake(output, record, play, status, stopListening) {
     node.connect(input);
     signal.connect(context.destination);
     node.start();
-    show('Playing your test through the current settings.');
+    show('Playing your local mic before host cleanup.');
   }
 
   record.addEventListener('click', capture);

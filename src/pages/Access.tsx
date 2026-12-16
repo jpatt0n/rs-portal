@@ -13,14 +13,6 @@ declare global {
       signalingBaseUrl?: string
       basePath?: string
       iceServers?: RTCIceServer[]
-      rnnoise?: {
-        enabled?: boolean
-        preferSimd?: boolean
-        maxChannels?: number
-        workletPath?: string
-        wasmPath?: string
-        simdWasmPath?: string
-      }
     }
   }
 }
@@ -100,12 +92,6 @@ function Access() {
       signalingBaseUrl: existingConfig.signalingBaseUrl ?? resolveSignalingBaseUrl(),
       basePath: existingConfig.basePath ?? RENDER_STREAMING_BASE_PATH,
       iceServers: existingConfig.iceServers,
-      rnnoise: {
-        enabled: true,
-        preferSimd: true,
-        maxChannels: 1,
-        ...existingConfig.rnnoise,
-      },
     }
 
     ensureStylesheet("renderstreaming-main-css", `${RENDER_STREAMING_BASE_PATH}/css/main.css`)
@@ -206,38 +192,16 @@ function Access() {
                         <button type="button" id="hearMic" aria-pressed="false" disabled>Hear myself</button>
                         <span id="micTestStatus" role="status">Checking microphone access...</span>
                       </div>
+                      <div className="mic-hint">Preview is local. The show cleans up background noise after you join.</div>
                       <details id="micOptions">
                         <summary>
                           <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
                             <path d="M2 5h3m4 0h9M2 15h9m4 0h3" />
                             <circle cx="7" cy="5" r="2" /><circle cx="13" cy="15" r="2" />
                           </svg>
-                          Mic settings
-                          <span id="micModeSummary">Studio</span>
+                          Test recording
                         </summary>
                         <div className="mic-options-body">
-                          <label htmlFor="micMode">Noise suppression</label>
-                          <select id="micMode" autoComplete="off" aria-describedby="micModeHelp">
-                            <option value="studio">Studio · FastEnhancer Base</option>
-                            <option value="light">Light · RNNoise</option>
-                            <option value="strong">Strong · DeepFilterNet3</option>
-                            <option value="off">Off · External processing</option>
-                          </select>
-                          <div id="micModeHelp" className="mic-hint"></div>
-                          <div id="micDynamics">
-                            <label className="mic-setting" id="micReactionRow">
-                              <input type="checkbox" id="micReactions" />
-                              <span>Preserve laughter and reactions</span>
-                            </label>
-                            <label className="mic-setting">
-                              <input type="checkbox" id="micLeveling" />
-                              <span>Level quiet and loud speech</span>
-                            </label>
-                            <label className="mic-setting">
-                              <input type="checkbox" id="micLimiter" />
-                              <span>Limit loud peaks</span>
-                            </label>
-                          </div>
                           <div className="mic-take">
                             <div className="mic-take-actions">
                               <button type="button" id="micRecord" disabled>Record test</button>
@@ -247,7 +211,7 @@ function Access() {
                           </div>
                         </div>
                       </details>
-                      <div id="micFilterStatus" role="status" hidden></div>
+                      <div id="micAudioStatus" role="status" hidden></div>
                     </div>
                   </section>
 

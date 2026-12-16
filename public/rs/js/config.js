@@ -15,13 +15,6 @@ function normalizeBasePath(path) {
   return withLeadingSlash.endsWith('/') ? withLeadingSlash.slice(0, -1) : withLeadingSlash;
 }
 
-function buildAssetPath(basePath, relativePath) {
-  if (!relativePath.startsWith('/')) {
-    return basePath ? `${basePath}/${relativePath}` : `/${relativePath}`;
-  }
-  return basePath ? `${basePath}${relativePath}` : relativePath;
-}
-
 export async function getServerConfig(signal) {
   const protocolEndPoint = signalingBaseUrl + '/config';
   const createResponse = await fetch(protocolEndPoint, { signal, cache: 'no-store' });
@@ -42,18 +35,4 @@ export function getRTCConfiguration() {
     config.iceServers = DEFAULT_ICE_SERVERS;
   }
   return config;
-}
-
-export function getRNNoiseConfiguration() {
-  const basePath = getBasePath();
-  const rnnoiseConfig = globalConfig.rnnoise || {};
-
-  return {
-    enabled: rnnoiseConfig.enabled !== false,
-    preferSimd: rnnoiseConfig.preferSimd !== false,
-    maxChannels: Number.isFinite(rnnoiseConfig.maxChannels) ? rnnoiseConfig.maxChannels : 1,
-    workletPath: rnnoiseConfig.workletPath || buildAssetPath(basePath, '/receiver/rnnoise/rnnoise-worklet.js'),
-    wasmPath: rnnoiseConfig.wasmPath || buildAssetPath(basePath, '/receiver/rnnoise/rnnoise.wasm'),
-    simdWasmPath: rnnoiseConfig.simdWasmPath || buildAssetPath(basePath, '/receiver/rnnoise/rnnoise_simd.wasm')
-  };
 }

@@ -1,4 +1,4 @@
-import { getServerConfig, getRTCConfiguration, getRNNoiseConfiguration } from "../../js/config.js";
+import { getServerConfig, getRTCConfiguration } from "../../js/config.js";
 import { createDisplayStringArray } from "../../js/stats.js";
 import { VideoPlayer } from "../../js/videoplayer.js";
 import { RenderStreaming } from "../../module/renderstreaming.js";
@@ -79,8 +79,7 @@ let waitingBriefingDismissed = false;
 let waitingBriefingTab = 'roles';
 let waitingBriefingRoleId = '';
 
-const filterConfig = getRNNoiseConfiguration();
-const micSettings = installMicSettings(audioSelect, filterConfig, audioToolsSupported, values => {
+const micSettings = installMicSettings(audioSelect, values => {
   localMicPreview?.update(values);
   liveMicOutput?.update(values);
 });
@@ -1305,7 +1304,7 @@ let localAudioRawStream = null;
 let localAudioTrack = null;
 
 function buildMicrophoneOutput(stream) {
-  return createMicrophoneOutput(stream, filterConfig, micSettings.values(), micSettings.report);
+  return createMicrophoneOutput(stream, micSettings.values(), micSettings.report);
 }
 
 async function startMicrophone() {
@@ -1320,7 +1319,7 @@ async function openMicrophoneStream() {
   const supported = navigator.mediaDevices?.getSupportedConstraints?.() ?? {};
   const preferences = {
     echoCancellation: supported.echoCancellation ? true : undefined,
-    noiseSuppression: supported.noiseSuppression ? !audioToolsSupported : undefined,
+    noiseSuppression: supported.noiseSuppression ? false : undefined,
     autoGainControl: supported.autoGainControl ? false : undefined,
     channelCount: supported.channelCount ? 1 : undefined,
     sampleRate: supported.sampleRate ? 48000 : undefined,
