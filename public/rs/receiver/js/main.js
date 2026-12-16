@@ -1268,54 +1268,28 @@ async function setupMicrophoneInput() {
   return allowed;
 }
 
-async function setupAudioInputSelect() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
-    return;
-  }
-  if (!audioSelect) {
-    return;
-  }
-
-  const deviceInfos = await navigator.mediaDevices.enumerateDevices();
-  const selected = audioSelect.value;
-  audioSelect.innerHTML = '';
-
-  for (let i = 0; i !== deviceInfos.length; ++i) {
-    const deviceInfo = deviceInfos[i];
-    if (deviceInfo.kind === 'audioinput') {
-      const option = document.createElement('option');
-      option.value = deviceInfo.deviceId;
-      option.text = deviceInfo.label || `mic ${audioSelect.length + 1}`;
-      option.selected = !!selected && selected === option.value;
-      audioSelect.appendChild(option);
-    }
-  }
-  if (!audioSelect.length) audioSelect.add(new Option('Default microphone', ''));
+function setupAudioInputSelect() {
+  return populateInputs(audioSelect, 'audioinput', 'microphone');
 }
 
-async function setupVideoInputSelect() {
-  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
-    return;
-  }
-  if (!videoSelect) {
-    return;
-  }
+function setupVideoInputSelect() {
+  return populateInputs(videoSelect, 'videoinput', 'camera');
+}
 
-  const deviceInfos = await navigator.mediaDevices.enumerateDevices();
-  const selected = videoSelect.value;
-  videoSelect.innerHTML = '';
+async function populateInputs(select, kind, name) {
+  if (!select || !navigator.mediaDevices?.enumerateDevices) return;
 
-  for (let i = 0; i !== deviceInfos.length; ++i) {
-    const deviceInfo = deviceInfos[i];
-    if (deviceInfo.kind === 'videoinput') {
-      const option = document.createElement('option');
-      option.value = deviceInfo.deviceId;
-      option.selected = !!selected && selected === deviceInfo.deviceId;
-      option.text = deviceInfo.label || `camera ${videoSelect.length + 1}`;
-      videoSelect.appendChild(option);
-    }
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === kind);
+  const selected = select.value;
+  // Some browsers expose a named default alias. Otherwise leave device choice
+  // to the browser, even when it lists a physical device first.
+  const preferred = devices.find(device => device.deviceId === 'default');
+  select.replaceChildren(new Option(preferred?.label || `Default ${name}`, preferred?.deviceId || ''));
+  for (const device of devices) {
+    if (!device.deviceId || device.deviceId === 'default') continue;
+    select.add(new Option(device.label || `${name} ${select.length}`, device.deviceId));
   }
-  if (!videoSelect.length) videoSelect.add(new Option('Default camera', ''));
+  if (selected && devices.some(device => device.deviceId === selected)) select.value = selected;
 }
 
 function updateWebcamState() {
@@ -1364,19 +1338,30 @@ async function startMicrophone() {
   finally { if (microphoneStartPromise === pending) microphoneStartPromise = null; }
 }
 
-function openMicrophoneStream() {
+async function openMicrophoneStream() {
   const supported = navigator.mediaDevices?.getSupportedConstraints?.() ?? {};
-  return navigator.mediaDevices.getUserMedia({
-    audio: {
-      deviceId: audioSelect && audioSelect.value ? { exact: audioSelect.value } : undefined,
-      echoCancellation: supported.echoCancellation ? true : undefined,
-      noiseSuppression: supported.noiseSuppression ? !getRNNoiseConfiguration().enabled : undefined,
-      autoGainControl: supported.autoGainControl ? false : undefined,
-      channelCount: supported.channelCount ? 1 : undefined,
-      sampleRate: supported.sampleRate ? 48000 : undefined,
-      sampleSize: supported.sampleSize ? 16 : undefined
-    }
+  const preferences = {
+    echoCancellation: supported.echoCancellation ? true : undefined,
+    noiseSuppression: supported.noiseSuppression ? !getRNNoiseConfiguration().enabled : undefined,
+    autoGainControl: supported.autoGainControl ? false : undefined,
+    channelCount: supported.channelCount ? 1 : undefined,
+    sampleRate: supported.sampleRate ? 48000 : undefined,
+    sampleSize: supported.sampleSize ? 16 : undefined
+  };
+  const deviceId = audioSelect?.value;
+  // Without an alias, quality preferences could favor a different microphone.
+  const stream = await navigator.mediaDevices.getUserMedia({
+    audio: deviceId ? { deviceId: { exact: deviceId }, ...preferences } : true
   });
+  if (!deviceId) {
+    try {
+      await stream.getAudioTracks()[0]?.applyConstraints?.(preferences);
+    } catch (error) {
+      console.warn('Could not apply microphone preferences.', error);
+    }
+  }
+  void setupAudioInputSelect().catch(error => console.warn('Could not list microphones:', error));
+  return stream;
 }
 
 async function startMicrophoneInternal(generation) {
@@ -1571,14 +1556,9 @@ async function startWebcamInternal(generation) {
     return;
   }
 
-  const constraints = {
-    video: {
-      deviceId: videoSelect && videoSelect.value ? { exact: videoSelect.value } : undefined,
-      width: { ideal: 3840 },
-      height: { ideal: 2160 },
-      frameRate: { ideal: 30 }
-    }
-  };
+  // Negotiate resolution on the chosen track below, after device selection.
+  const deviceId = videoSelect?.value;
+  const constraints = { video: deviceId ? { deviceId: { exact: deviceId } } : true };
 
   let capturedStream;
   try {
@@ -1609,6 +1589,7 @@ async function startWebcamInternal(generation) {
   capturedTrack.addEventListener?.('ended', () => {
     if (localVideoTrack === capturedTrack) void setWebcamEnabled(false);
   }, { once: true });
+  void setupVideoInputSelect().catch(error => console.warn('Could not list cameras:', error));
   await requestHighestWebcamResolution(capturedTrack);
   if (localVideoTrack !== capturedTrack || !webcamCheck?.checked) return;
   capturedTrack.contentHint = 'detail';
@@ -1622,21 +1603,18 @@ async function startWebcamInternal(generation) {
 }
 
 async function requestHighestWebcamResolution(track) {
-  if (!track || typeof track.getCapabilities !== 'function' || typeof track.applyConstraints !== 'function') {
+  if (typeof track?.applyConstraints !== 'function') {
     return;
   }
 
-  const capabilities = track.getCapabilities();
+  const capabilities = track.getCapabilities?.() ?? {};
   const maxWidth = Number.isFinite(capabilities.width?.max) ? capabilities.width.max : 0;
   const maxHeight = Number.isFinite(capabilities.height?.max) ? capabilities.height.max : 0;
-  if (!maxWidth || !maxHeight) {
-    return;
-  }
 
   const maxFrameRate = Number.isFinite(capabilities.frameRate?.max)
     ? Math.min(capabilities.frameRate.max, 30)
     : 30;
-  const resolutions = [
+  const resolutions = !maxWidth || !maxHeight ? [] : [
     [maxWidth, maxHeight],
     [3840, 2160],
     [2560, 1440],
@@ -1667,8 +1645,8 @@ async function requestHighestWebcamResolution(track) {
 
   try {
     await track.applyConstraints({
-      width: { ideal: maxWidth },
-      height: { ideal: maxHeight },
+      width: { ideal: maxWidth || 3840 },
+      height: { ideal: maxHeight || 2160 },
       frameRate: { ideal: maxFrameRate }
     });
   } catch (error) {
