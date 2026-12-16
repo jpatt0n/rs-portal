@@ -136,6 +136,7 @@ let isGreenRoomGuest = false;
 let greenRoomAdmitted = null;
 let hostMicrophoneAllowed = true;
 let microphoneHoldReason = '';
+let hostVoiceCleanup = '';
 let inputChannelOpenTimer = null;
 let inputChannelRecoveryTimer = null;
 let inputChannelRecovering = false;
@@ -620,6 +621,7 @@ function closeSession() {
   greenRoomAdmitted = null;
   hostMicrophoneAllowed = true;
   microphoneHoldReason = '';
+  hostVoiceCleanup = '';
   clearWaitingBriefing();
   updateMicState();
   if (session) void session.stop().catch(() => {});
@@ -976,11 +978,18 @@ function handleGreenRoomMessage(raw) {
   }
 
   if (message.type === 'state') {
+    if (typeof message.voiceCleanup === 'string') {
+      hostVoiceCleanup = message.voiceCleanup;
+    }
     // The host has bound its receiver. Replay switches even if our open event came first.
     sendMicGain();
     sendWebcamState();
-    void applyGreenRoomAdmission(message.admitted === true,
-      message.microphoneAllowed ?? message.admitted === true, message.microphoneHoldReason || '');
+    const admitted = message.admitted === true;
+    const micAllowed = message.microphoneAllowed ?? admitted;
+    const holdReason = message.microphoneHoldReason || '';
+    if (greenRoomAdmitted !== admitted || hostMicrophoneAllowed !== micAllowed || microphoneHoldReason !== holdReason) {
+      void applyGreenRoomAdmission(admitted, micAllowed, holdReason);
+    }
   }
 }
 
@@ -1882,6 +1891,10 @@ let lastStats;
 /** @type {number} */
 let intervalId;
 
+function escapeStatsHtml(text) {
+  return String(text).replace(/[&<>]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[ch]));
+}
+
 function showStatsMessage() {
   intervalId = setInterval(async () => {
     const session = renderstreaming;
@@ -1894,9 +1907,11 @@ function showStatsMessage() {
       return;
     }
 
-    const array = createDisplayStringArray(stats, lastStats, videoPlayer.audioElement);
+    const array = createDisplayStringArray(stats, lastStats, videoPlayer.audioElement, {
+      cleanup: hostVoiceCleanup
+    });
     if (array.length && statsDiv) {
-      statsDiv.innerHTML = array.join('<br>');
+      statsDiv.innerHTML = array.map(escapeStatsHtml).join('<br>');
     }
     lastStats = stats;
   }, 1000);

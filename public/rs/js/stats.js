@@ -3,9 +3,10 @@
  * @param {RTCStatsReport} report - current RTCStatsReport
  * @param {RTCStatsReport} lastReport - latest RTCStatsReport
  * @param {HTMLAudioElement} audioElement - current incoming audio player, if available
+ * @param {{cleanup?: string}} [voiceInfo] - optional host voice cleanup diagnostics
  * @return {Array<string>} - display string Array
  */
-export function createDisplayStringArray(report, lastReport, audioElement) {
+export function createDisplayStringArray(report, lastReport, audioElement, voiceInfo) {
   let array = new Array();
 
   if (audioElement) {
@@ -30,6 +31,9 @@ export function createDisplayStringArray(report, lastReport, audioElement) {
   if (pair) {
     const relayed = [pair.localCandidateId, pair.remoteCandidateId].some(id => report.get(id)?.candidateType === 'relay');
     array.push(`Media path: ${relayed ? 'TURN relay' : 'Direct'}`);
+  }
+  if (voiceInfo?.cleanup) {
+    array.push(`Voice cleanup: ${voiceInfo.cleanup}`);
   }
 
   report.forEach(stat => {
