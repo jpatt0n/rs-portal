@@ -5,9 +5,9 @@ import { RenderStreaming } from "../../module/renderstreaming.js";
 import { Signaling, WebSocketSignaling } from "../../module/signaling.js";
 import { attachLevelMeter, installMicPreview } from "./mic-check.js";
 import { installMicSettings } from "./mic-settings.js";
-import { createMicrophoneOutput } from "./microphone-output.js";
+import { createMicrophoneOutput, attachMicUplink } from "./microphone-output.js";
 import { installLatencyProbe } from "../../js/latencyprobe.js";
-import { configureVideoReceiver, getVideoJitterBufferTarget } from "../../js/receiverlatency.js";
+import { configureAudioReceiver, configureVideoReceiver, getAudioJitterBufferTarget, getVideoJitterBufferTarget } from "../../js/receiverlatency.js";
 
 /** @type {RenderStreaming} */
 let renderstreaming;
@@ -73,7 +73,11 @@ const micLevelReadout = document.getElementById('micLevelReadout');
 const hearMic = document.getElementById('hearMic');
 const audioToolsSupported = typeof window.AudioContext === 'function';
 let liveMicOutput = null;
+let liveMicUplink = null;
 let stopLiveMicMeter = null;
+let greenRoomChannel = null;
+let voiceUplinkChannel = null;
+let voiceUplinkGeneration = 0;
 let waitingBriefingData = null;
 let waitingBriefingDismissed = false;
 let waitingBriefingTab = 'roles';
@@ -82,6 +86,7 @@ let waitingBriefingRoleId = '';
 const micSettings = installMicSettings(audioSelect, values => {
   localMicPreview?.update(values);
   liveMicOutput?.update(values);
+  sendMicGain(values.volume);
 });
 
 const localMicPreview = hearMic && audioToolsSupported ? installMicPreview({
@@ -109,6 +114,7 @@ if (new URLSearchParams(window.location.search).has('latencyProbe')) {
 const INPUT_CHANNEL_LABEL = "input";
 const POINTER_LOCK_CONTROL_CHANNEL_LABEL = "pointer-lock-control";
 const GREEN_ROOM_CHANNEL_LABEL = "green-room";
+const VOICE_UPLINK_CHANNEL_LABEL = "voice-uplink";
 const GREEN_ROOM_ADMITTED_BANNER_MS = 6000;
 const INPUT_CHANNEL_OPEN_TIMEOUT_MS = 10000;
 const INPUT_CHANNEL_RECOVERY_DELAY_MS = 1500;
@@ -119,7 +125,6 @@ const DEFAULT_MOUSE_SENSITIVITY = 1;
 let inputChannel = null;
 let pointerLockControlChannel = null;
 let pointerLockControlRecoveryTimer = null;
-let greenRoomChannel = null;
 let greenRoomRecoveryTimer = null;
 let greenRoomBannerTimer = null;
 /**
@@ -532,11 +537,13 @@ async function connect(state) {
         createInputChannel();
         createPointerLockControlChannel();
         createGreenRoomChannel();
+        createVoiceUplinkChannel();
         if (webcamCheck?.checked) void startWebcam();
       };
       session.onTrackEvent = data => {
         if (session !== renderstreaming) return;
         configureVideoReceiver(data.receiver, getVideoJitterBufferTarget(window.RENDER_STREAMING_CONFIG));
+        configureAudioReceiver(data.receiver, getAudioJitterBufferTarget(window.RENDER_STREAMING_CONFIG));
         videoPlayer.addTrack(data.track);
         if (data.track.kind !== 'video' || join !== state) return;
         setStatusMessage('Receiving video…');
@@ -603,6 +610,7 @@ function closeSession() {
   resetInputChannelState();
   resetPointerLockControlChannel();
   resetGreenRoomChannel();
+  resetVoiceUplinkChannel();
   videoPlayer.onInputReady = null;
   videoPlayer.deletePlayer();
   stopMicrophone();
@@ -813,6 +821,65 @@ function resetInputChannelState() {
   inputChannel = null;
 }
 
+function createVoiceUplinkChannel() {
+  if (!renderstreaming) {
+    return;
+  }
+  if (voiceUplinkChannel &&
+      (voiceUplinkChannel.readyState === 'open' || voiceUplinkChannel.readyState === 'connecting')) {
+    return;
+  }
+  const channel = renderstreaming.createDataChannel(VOICE_UPLINK_CHANNEL_LABEL, {
+    ordered: false,
+    maxRetransmits: 0
+  });
+  if (!channel) {
+    return;
+  }
+  channel.binaryType = 'arraybuffer';
+  voiceUplinkChannel = channel;
+  const onClosed = () => {
+    if (channel !== voiceUplinkChannel) return;
+    voiceUplinkChannel = null;
+    if (liveMicUplink) {
+      liveMicUplink.close();
+      liveMicUplink = null;
+      void ensureMicrophoneTrackAttached();
+    }
+  };
+  if (channel.addEventListener) {
+    channel.addEventListener('close', onClosed);
+    channel.addEventListener('error', onClosed);
+  } else {
+    channel.onclose = onClosed;
+    channel.onerror = onClosed;
+  }
+}
+
+function resetVoiceUplinkChannel() {
+  const channel = voiceUplinkChannel;
+  voiceUplinkChannel = null;
+  if (channel && channel.readyState !== 'closed') {
+    try {
+      channel.close();
+    } catch {
+      // Ignore close errors during session teardown.
+    }
+  }
+}
+
+function sendVoiceUplinkPacket(buffer) {
+  if (!voiceUplinkChannel || voiceUplinkChannel.readyState !== 'open') return;
+  if (!mayGoLive() || !micCheck?.checked || !localAudioTrack?.enabled) return;
+  // Drop stale frames if the transport queue backs up rather than building latency.
+  if (voiceUplinkChannel.bufferedAmount > 8192) return;
+  try {
+    voiceUplinkChannel.send(buffer);
+  } catch {
+    // Ignore transient send errors while closing.
+  }
+}
+
 function createGreenRoomChannel() {
   if (!renderstreaming) {
     return;
@@ -835,6 +902,7 @@ function createGreenRoomChannel() {
       return;
     }
     clearGreenRoomRecovery();
+    sendMicGain();
     sendWebcamState();
   };
   const onInterrupted = () => {
@@ -908,7 +976,8 @@ function handleGreenRoomMessage(raw) {
   }
 
   if (message.type === 'state') {
-    // The host has bound its receiver. Replay the switch even if our open event came first.
+    // The host has bound its receiver. Replay switches even if our open event came first.
+    sendMicGain();
     sendWebcamState();
     void applyGreenRoomAdmission(message.admitted === true,
       message.microphoneAllowed ?? message.admitted === true, message.microphoneHoldReason || '');
@@ -1303,8 +1372,14 @@ function updateWebcamState() {
 let localAudioRawStream = null;
 let localAudioTrack = null;
 
-function buildMicrophoneOutput(stream) {
-  return createMicrophoneOutput(stream, micSettings.values(), micSettings.report);
+function buildMicrophoneOutput(stream, options) {
+  return createMicrophoneOutput(stream, micSettings.values(), micSettings.report, options);
+}
+
+function sendMicGain(volume = micSettings.values().volume) {
+  if (!greenRoomChannel || greenRoomChannel.readyState !== 'open') return;
+  const clamped = Number.isFinite(volume) ? Math.min(2, Math.max(0, volume)) : 1;
+  greenRoomChannel.send(`mic-gain:${clamped.toFixed(2)}`);
 }
 
 async function startMicrophone() {
@@ -1349,6 +1424,7 @@ async function startMicrophoneInternal(generation) {
   if (localAudioTrack && localAudioTrack.readyState === 'live') {
     localAudioTrack.enabled = true;
     localAudioRawStream.getAudioTracks()[0].enabled = true;
+    liveMicUplink?.setActive(true);
     await ensureMicrophoneTrackAttached();
     return;
   }
@@ -1381,19 +1457,34 @@ async function startMicrophoneInternal(generation) {
 
   try {
     if (audioToolsSupported) {
-      liveMicOutput = buildMicrophoneOutput(capturedStream);
+      liveMicOutput = buildMicrophoneOutput(capturedStream, { destination: false });
       await liveMicOutput.start();
       if (generation !== microphoneCaptureGeneration) return;
       if (!micCheck.checked || !mayGoLive()) {
         stopMicrophone();
         return;
       }
-      localAudioTrack = liveMicOutput.stream.getAudioTracks()[0];
       stopLiveMicMeter?.();
       stopLiveMicMeter = attachLevelMeter(liveMicOutput.signal, liveMicOutput.context, micLevel, micLevelReadout);
-    } else {
-      localAudioTrack = rawTrack;
+      if (voiceUplinkChannel && typeof attachMicUplink === 'function') {
+        try {
+          const uplink = await attachMicUplink(liveMicOutput.signal, liveMicOutput.context, sendVoiceUplinkPacket, {
+            generation: ((++voiceUplinkGeneration) & 0xffff) || 1,
+            frames: 128
+          });
+          if (generation !== microphoneCaptureGeneration || !micCheck.checked || !mayGoLive()) {
+            uplink?.close();
+            if (generation === microphoneCaptureGeneration) stopMicrophone();
+            return;
+          }
+          liveMicUplink = uplink;
+        } catch (err) {
+          console.warn('Low-latency voice uplink unavailable; falling back to WebRTC audio track.', err);
+        }
+      }
     }
+    localAudioTrack = rawTrack;
+    sendMicGain();
     await ensureMicrophoneTrackAttached();
   } catch (err) {
     if (generation !== microphoneCaptureGeneration) return;
@@ -1412,6 +1503,10 @@ async function ensureMicrophoneTrackAttached() {
   }
 
   prepareMediaSenders();
+  if (liveMicUplink) {
+    await micTransceiver.sender.replaceTrack(null);
+    return;
+  }
   await micTransceiver.sender.replaceTrack(localAudioTrack);
 }
 
@@ -1422,6 +1517,8 @@ function stopMicrophone() {
     micTransceiver.sender.replaceTrack(null).catch(() => {});
   }
 
+  liveMicUplink?.close();
+  liveMicUplink = null;
   stopLiveMicMeter?.();
   stopLiveMicMeter = null;
   liveMicOutput?.close();
@@ -1504,6 +1601,7 @@ async function setMicEnabled(enabled) {
   } else if (localAudioTrack) {
     localAudioTrack.enabled = false;
     localAudioRawStream.getAudioTracks()[0].enabled = false;
+    liveMicUplink?.setActive(false);
   }
 }
 

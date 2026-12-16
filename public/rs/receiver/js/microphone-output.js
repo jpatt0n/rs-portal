@@ -1,7 +1,8 @@
-// Keep the meter, local preview and WebRTC sender on one gain path.
-// The show host isolates each incoming microphone after decoding.
-export function createMicrophoneOutput(stream, initial, notify) {
-  let context, source, signal, output;
+// Keep the meter and local preview on one gain path.
+// Live WebRTC capture sends the raw microphone track directly (destination: false)
+// to avoid WebAudio MediaStreamDestination buffering, forwarding per-input gain to the host.
+export function createMicrophoneOutput(stream, initial, notify, { destination = true } = {}) {
+  let context, source, signal, output = null;
   try {
     try {
       context = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 });
@@ -14,10 +15,12 @@ export function createMicrophoneOutput(stream, initial, notify) {
     }
     signal = context.createGain();
     signal.gain.value = initial.volume;
-    output = context.createMediaStreamDestination();
-    output.channelCount = 1;
     source.connect(signal);
-    signal.connect(output);
+    if (destination) {
+      output = context.createMediaStreamDestination();
+      output.channelCount = 1;
+      signal.connect(output);
+    }
   } catch (error) {
     void context?.close().catch(() => {});
     throw error;
@@ -31,7 +34,7 @@ export function createMicrophoneOutput(stream, initial, notify) {
     if (!closed) notify(context.state !== 'running');
   }
   return {
-    source, input: signal, context, signal, stream: output.stream,
+    source, input: signal, context, signal, stream: output?.stream ?? null,
     async start() {
       if (closed) return;
       document.addEventListener('click', resumeFromGesture, true);
@@ -51,9 +54,45 @@ export function createMicrophoneOutput(stream, initial, notify) {
       document.removeEventListener('keydown', resumeFromGesture, true);
       source.disconnect();
       signal.disconnect();
-      output.stream.getTracks().forEach(track => track.stop());
+      output?.stream.getTracks().forEach(track => track.stop());
       void context.close().catch(() => {});
       notify(false);
+    }
+  };
+}
+
+// Streams gain-scaled mono microphone frames from an existing AudioContext to the
+// unreliable voice-uplink data channel with 5 ms framing and zero MediaStreamDestination buffering.
+export async function attachMicUplink(signal, context, onPacket, { generation = 1, frames = 240 } = {}) {
+  if (!signal || !context?.audioWorklet || typeof AudioWorkletNode !== 'function') return null;
+  await context.audioWorklet.addModule(new URL('./mic-uplink.js', import.meta.url).href);
+  const node = new AudioWorkletNode(context, 'rs-mic-uplink', {
+    numberOfInputs: 1,
+    numberOfOutputs: 0,
+    channelCount: 1,
+    channelCountMode: 'explicit',
+    processorOptions: { generation, frames }
+  });
+  let closed = false;
+  node.port.onmessage = event => {
+    if (!closed && event.data) onPacket(event.data);
+  };
+  signal.connect(node);
+  return {
+    setActive(active) {
+      if (!closed) node.port.postMessage({ active: Boolean(active) });
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      node.port.onmessage = null;
+      try {
+        node.port.postMessage({ active: false });
+        signal.disconnect(node);
+      } catch {
+        // Ignore teardown disconnect errors.
+      }
+      node.disconnect();
     }
   };
 }

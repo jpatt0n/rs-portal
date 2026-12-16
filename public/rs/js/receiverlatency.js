@@ -1,13 +1,20 @@
-// Interactive clients prefer fresh frames. This is a hint: WebRTC still adapts to jitter/loss.
+// Interactive clients prefer fresh media. These are hints: WebRTC still adapts to jitter/loss.
 // null restores the browser's automatic policy; older browsers retain their normal behavior.
-export function getVideoJitterBufferTarget(config = {}) {
-  const value = config.videoJitterBufferTargetMs;
+function normalizeTarget(value) {
   if (value === null) return null;
   return typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 4000 ? value : 0;
 }
 
-export function configureVideoReceiver(receiver, targetMs) {
-  if (receiver?.track?.kind !== 'video') return 'not-video';
+export function getVideoJitterBufferTarget(config = {}) {
+  return normalizeTarget(config.videoJitterBufferTargetMs);
+}
+
+export function getAudioJitterBufferTarget(config = {}) {
+  return normalizeTarget(config.audioJitterBufferTargetMs);
+}
+
+function configureReceiver(receiver, kind, targetMs, label) {
+  if (receiver?.track?.kind !== kind) return `not-${kind}`;
   try {
     if ('jitterBufferTarget' in receiver) {
       receiver.jitterBufferTarget = targetMs;
@@ -19,8 +26,16 @@ export function configureVideoReceiver(receiver, targetMs) {
       return 'playoutDelayHint';
     }
   } catch (error) {
-    console.warn('Video latency hint was rejected; retaining browser playback policy.', error);
+    console.warn(`${label} latency hint was rejected; retaining browser playback policy.`, error);
     return 'rejected';
   }
   return 'unsupported';
+}
+
+export function configureVideoReceiver(receiver, targetMs) {
+  return configureReceiver(receiver, 'video', targetMs, 'Video');
+}
+
+export function configureAudioReceiver(receiver, targetMs) {
+  return configureReceiver(receiver, 'audio', targetMs, 'Audio');
 }
