@@ -58,34 +58,14 @@ the old muted player while `www` served the updated player, both with
 not reliably update clients. Do not rely on a query string on `main.js` alone:
 its relative imports would still use the cached, unversioned URLs.
 
-## SPA routing (.htaccess)
-Because the site uses client-side routing (`/access`), you need a rewrite rule so refreshes
-and direct links resolve to `index.html`.
+## Routing and audio delivery
 
-Create an `.htaccess` file in the same folder as `index.html`:
-```
-<IfModule mod_headers.c>
-  <FilesMatch "^index\.html$">
-    Header always set Cache-Control "no-store, no-cache, must-revalidate"
-    Header always set Pragma "no-cache"
-    Header always set Expires "0"
-  </FilesMatch>
-  # Keep RenderStreaming assets fresh to avoid mixed old/new JS module caches.
-  SetEnvIf Request_URI "^/rs/" RS_ASSET=1
-  Header always set Cache-Control "no-store, no-cache, must-revalidate" env=RS_ASSET
-  Header always set Pragma "no-cache" env=RS_ASSET
-  Header always set Expires "0" env=RS_ASSET
-</IfModule>
-
-<IfModule mod_rewrite.c>
-  RewriteEngine On
-  RewriteBase /
-  RewriteRule ^index\.html$ - [L]
-  RewriteCond %{REQUEST_FILENAME} !-f
-  RewriteCond %{REQUEST_FILENAME} !-d
-  RewriteRule . /index.html [L]
-</IfModule>
-```
+[public/.htaccess](public/.htaccess) is the source of truth for the production
+rewrite and cache headers. Vite copies the file to the root of dist. An
+`/access` refresh must resolve to the latest HTML. Verify that the current
+release's `receiver/rnnoise/rnnoise.wasm` and `rnnoise_simd.wasm` both return
+`application/wasm`. These two versioned assets can be reused across rehearsals.
+The directory hash changes whenever the receiver's bytes change.
 
 ## Twitch live status
 The live status widget is ready but disabled by default. Copy `.env.example` to `.env`
