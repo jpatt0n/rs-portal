@@ -4,13 +4,12 @@ const globalConfig = window.RENDER_STREAMING_CONFIG || {};
 const signalingBaseUrl = (globalConfig.signalingBaseUrl || location.origin).replace(/\/$/, '');
 const signalingHttpBaseUrl = `${signalingBaseUrl}/signaling`;
 
-function getWebSocketUrl() {
+function getWebSocketUrl(sessionToken) {
   const url = new URL(signalingBaseUrl);
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
   if (url.pathname === "/") {
     url.pathname = "";
   }
-  const sessionToken = window.RENDER_STREAMING_CONFIG?.sessionToken;
   if (sessionToken) {
     url.searchParams.set('session', sessionToken);
   }
@@ -150,10 +149,9 @@ export class Signaling extends EventTarget {
 
 export class WebSocketSignaling extends EventTarget {
 
-  constructor(interval = 1000) {
+  constructor({ sessionToken } = {}) {
     super();
-    this.interval = interval;
-    const websocketUrl = getWebSocketUrl();
+    const websocketUrl = getWebSocketUrl(sessionToken);
     const websocketLogUrl = websocketUrl.split('?')[0];
     this.websocket = new WebSocket(websocketUrl);
     this.connectionId = null;

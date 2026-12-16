@@ -13,7 +13,6 @@ declare global {
       signalingBaseUrl?: string
       basePath?: string
       iceServers?: RTCIceServer[]
-      sessionToken?: string
       rnnoise?: {
         enabled?: boolean
         preferSimd?: boolean
@@ -101,7 +100,6 @@ function Access() {
       signalingBaseUrl: existingConfig.signalingBaseUrl ?? resolveSignalingBaseUrl(),
       basePath: existingConfig.basePath ?? RENDER_STREAMING_BASE_PATH,
       iceServers: existingConfig.iceServers,
-      sessionToken: existingConfig.sessionToken,
       rnnoise: {
         enabled: true,
         preferSimd: true,

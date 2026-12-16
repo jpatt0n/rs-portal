@@ -527,10 +527,9 @@ async function connect(state) {
     if (state !== join) return;
     admissionIdentity = result.identity;
     usernameInput.value = admissionIdentity.username;
-    window.RENDER_STREAMING_CONFIG.sessionToken = result.token;
     const config = getRTCConfiguration();
     if (result.iceServers?.length) config.iceServers = [...config.iceServers, ...result.iceServers];
-    const signaling = useWebSocket ? new WebSocketSignaling() : new Signaling();
+    const signaling = useWebSocket ? new WebSocketSignaling({ sessionToken: result.token }) : new Signaling();
     const session = renderstreaming = new RenderStreaming(signaling, config);
     const id = createConnectionId(admissionIdentity.username, admissionIdentity.profile);
     if (!videoPlayer.videoElement) {
