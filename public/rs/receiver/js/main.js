@@ -166,6 +166,7 @@ function leavePage() {
   clearTimeout(join.timer);
   join = { phase: 'closed' };
   closeSession();
+  void setWebcamEnabled(false);
 }
 window.addEventListener('receiver-leave', leavePage);
 window.addEventListener('pagehide', leavePage);
@@ -615,8 +616,9 @@ function closeSession() {
   videoPlayer.onInputReady = null;
   videoPlayer.deletePlayer();
   stopMicrophone();
-  stopWebcam();
   micTransceiver = null;
+  // The peer owns the sender. The page's camera switch owns capture and
+  // preview, including while waiting, disconnected or preparing to rejoin.
   webcamTransceiver = null;
   greenRoomAdmitted = null;
   hostMicrophoneAllowed = true;
@@ -1759,11 +1761,9 @@ async function configureWebcamSender(sender) {
 
 async function ensureWebcamTrackAttached() {
   // Sending a webcam is the joiner's choice; the host owns its presentation.
-  if (!renderstreaming || !localVideoTrack) {
-    return;
-  }
-
-  prepareMediaSenders();
+  // Permission can resolve before the next peer has negotiated a sender.
+  // Its onConnect will attach the live preview track when ready.
+  if (!webcamTransceiver || !localVideoTrack) return;
   const sender = webcamTransceiver.sender;
   const track = localVideoTrack;
   await sender.replaceTrack(track);
@@ -1883,6 +1883,7 @@ function disableAdmission(error) {
   admissionKind = null;
   admissionKey = '';
   closeSession();
+  void setWebcamEnabled(false);
   enter('invalid', error instanceof Error ? error.message : String(error));
 }
 
