@@ -13,6 +13,10 @@ Make receiver changes in UnityRenderStreaming. Run
 Omit the check flag to copy intended edits into the portal, then review the
 diff. Update `src/pages/Access.tsx` separately for markup changes.
 
+## Runtime updates
+
+The deployed portal is static. Node runs in the build workflow and the local Vite server. The streaming origin and standalone server come from UnityRenderStreaming. Keep both `.nvmrc` files in sync. After the [December 2026 Node security update](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability), restart development servers and rebuild any executable with the patched runtime. Publishing this portal alone cannot update a running show host.
+
 ## Build locally
 1. Use the Node release in `.nvmrc` and install the lockfile.
    ```bash

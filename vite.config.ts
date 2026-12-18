@@ -5,6 +5,12 @@ import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+// A direct Vite launch bypasses the pinned Windows host and npm's engine warning.
+const [major, minor, patch] = process.versions.node.split('.').map(Number)
+if (process.versions.node.includes('-') || (major === 26 && (minor < 15 || (minor === 15 && patch === 0)))) {
+  throw new Error('Unsupported Node ' + process.versions.node + '. Use the patched release in .nvmrc before running Vite.')
+}
+
 function receiverVersion(directory: string): string {
   const hash = createHash('sha256')
   function visit(relative: string) {
