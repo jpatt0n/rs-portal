@@ -85,6 +85,9 @@ export class Sender extends LocalInputManager {
 
     this._onResizeEventHandler = this._onResizeEvent.bind(this);
     this._onMouseEventHandler = this._onMouseEvent.bind(this);
+    this._onAuxClickHandler = event => {
+      if (event.button === 1) event.preventDefault();
+    };
     this._onOutsideMouseEventHandler = event => {
       if (event.target !== this._elem && this._inputCaptured &&
           (this._isManipulatingPointer() || this._hasMouseButtons())) this._onMouseEvent(event);
@@ -146,6 +149,7 @@ export class Sender extends LocalInputManager {
     this._devices.push(this.mouse);
 
     this._elem.addEventListener('click', this._onMouseEventHandler, false);
+    this._elem.addEventListener('auxclick', this._onAuxClickHandler, false);
     this._elem.addEventListener('mousedown', this._onMouseEventHandler, false);
     this._elem.addEventListener('mouseup', this._onMouseEventHandler, false);
     this._elem.addEventListener('mousemove', this._onMouseEventHandler, false);
@@ -281,12 +285,15 @@ export class Sender extends LocalInputManager {
     this._dragPointerId = null;
     if (pointerId !== null && this._elem.hasPointerCapture?.(pointerId))
       this._elem.releasePointerCapture(pointerId);
+    // The ordered input stream must cancel gestures before sending neutral buttons.
+    if (captured) this.onInputCaptureChanged?.(false);
     this.releaseAllInputs();
     this._releaseCameraPointerLock();
-    if (captured) this.onInputCaptureChanged?.(false);
   }
 
   _onMouseEvent(event) {
+    // Stop native autoscroll on the video without suppressing compatibility mouse events.
+    if (event.type === 'mousedown' && event.button === 1) event.preventDefault();
     if (!this._inputCaptured) {
       if (event.type === 'mousedown') this.acquireInputCapture([event.clientX, event.clientY]);
       if (!this._inputCaptured) return;
@@ -307,6 +314,11 @@ export class Sender extends LocalInputManager {
     }
     const heldButtons = this.mouse.currentState?.buttons;
     this.mouse.queueEvent(event);
+    // A move after refocus can include a middle press from before blur.
+    // Only a fresh down may introduce that bit into the transmitted state.
+    if (!(event.type === 'mousedown' && event.button === 1) &&
+        !(heldButtons && (new Uint16Array(heldButtons)[0] & 4)))
+      new Uint16Array(this.mouse.currentState.buttons)[0] &= ~4;
     // Raw pointer-lock movement can report buttons=0 even while a button is held.
     // Button edges own the hold during capture; movement/wheel/click packets cannot
     // cancel it. Focus loss still sends a neutral snapshot through releaseAllInputs.
@@ -718,6 +730,7 @@ export class Sender extends LocalInputManager {
       this._resizeObserver = null;
     }
     this._elem.removeEventListener('click', this._onMouseEventHandler, false);
+    this._elem.removeEventListener('auxclick', this._onAuxClickHandler, false);
     this._elem.removeEventListener('mousedown', this._onMouseEventHandler, false);
     this._elem.removeEventListener('mouseup', this._onMouseEventHandler, false);
     this._elem.removeEventListener('mousemove', this._onMouseEventHandler, false);
