@@ -6,6 +6,7 @@ import { Signaling, WebSocketSignaling } from "../../module/signaling.js";
 import { attachLevelMeter, installMicPreview } from "./mic-check.js";
 import { installMicSettings } from "./mic-settings.js";
 import { createMicrophoneOutput, attachMicUplink } from "./microphone-output.js";
+import { DirectorMic } from "./director-mic.js";
 import { installLatencyProbe } from "../../js/latencyprobe.js";
 import { configureAudioReceiver, configureVideoReceiver, getAudioJitterBufferTarget, getVideoJitterBufferTarget } from "../../js/receiverlatency.js";
 
@@ -53,6 +54,7 @@ const settingsPanel = document.getElementById('settingsPanel');
 const joinButton = document.getElementById('joinButton');
 const disconnectButton = document.getElementById('disconnectButton');
 const micStateLabel = document.getElementById('micStateLabel');
+const micRouteLabel = document.getElementById('micRouteLabel');
 const webcamCheck = document.getElementById('webcamCheck');
 const webcamToggleButton = document.getElementById('webcamToggleButton');
 const mediaSettings = document.getElementById('mediaSettings');
@@ -137,6 +139,14 @@ let greenRoomAdmitted = null;
 let hostMicrophoneAllowed = true;
 let microphoneHoldReason = '';
 let hostVoiceCleanup = '';
+let cameraCrew = false;
+let voiceHold = false;
+let voiceDirector = false;
+let wakeTimer = null;
+let holdReady = false;
+let commandStatus = '';
+let commandStatusTimer = null;
+const director = new DirectorMic(() => greenRoomChannel, changeMicRoute);
 let inputChannelOpenTimer = null;
 let inputChannelRecoveryTimer = null;
 let inputChannelRecovering = false;
@@ -360,7 +370,8 @@ async function setup() {
 }
 
 function canPreviewMic() {
-  return micCheck?.checked && hearMic?.isConnected && ['idle', 'waiting'].includes(join.phase);
+  return !!admissionIdentity && !waitingForCrewRoute() && micCheck?.checked &&
+    hearMic?.isConnected && ['idle', 'waiting'].includes(join.phase);
 }
 
 function setUiState(state) {
@@ -615,7 +626,6 @@ function closeSession() {
   resetVoiceUplinkChannel();
   videoPlayer.onInputReady = null;
   videoPlayer.deletePlayer();
-  stopMicrophone();
   micTransceiver = null;
   // The peer owns the sender. The page's camera switch owns capture and
   // preview, including while waiting, disconnected or preparing to rejoin.
@@ -644,6 +654,8 @@ function createInputChannel() {
   inputChannel = channel;
   bindInputChannelLifecycle(channel);
   videoPlayer.setupInput(channel);
+  // A cached, pre-bridge Sender must not advertise command capture.
+  if (videoPlayer.sender && 'onMainEnter' in videoPlayer.sender) videoPlayer.sender.onMainEnter = onMainEnter;
   armInputChannelOpenTimeout(channel);
 }
 
@@ -753,6 +765,7 @@ function bindInputChannelLifecycle(channel) {
     if (channel !== inputChannel) {
       return;
     }
+    director.available(false);
     scheduleInputChannelRecovery();
   };
 
@@ -844,6 +857,7 @@ function createVoiceUplinkChannel() {
   voiceUplinkChannel = channel;
   const onClosed = () => {
     if (channel !== voiceUplinkChannel) return;
+    director.available(false);
     voiceUplinkChannel = null;
     if (liveMicUplink) {
       liveMicUplink.close();
@@ -872,9 +886,49 @@ function resetVoiceUplinkChannel() {
   }
 }
 
+// The authenticated profile can deny capture on a legacy host. It never grants
+// permission. Only a fresh state on this connection can confirm a private mix.
+function waitingForCrewRoute() {
+  return !cameraCrew && ['zerbz', 'et', 'nipcage'].includes(admissionIdentity?.profile?.toLowerCase());
+}
+
+function commandCapable() {
+  const context = liveMicOutput?.context;
+  return voiceHold && mayGoLive() && !!micCheck?.checked && localAudioTrack?.readyState === 'live' &&
+    !localAudioTrack.muted && !!liveMicUplink && context?.state === 'running' && Number.isInteger(context.sampleRate) &&
+    context.sampleRate >= 16000 && context.sampleRate <= 96000 && voiceUplinkChannel?.readyState === 'open' &&
+    greenRoomChannel?.readyState === 'open' && !inputChannelRecovering && inputChannel?.readyState === 'open' &&
+    videoPlayer.sender?.onMainEnter === onMainEnter;
+}
+
+function onMainEnter(edge) {
+  if (edge === 'up') {
+    if (!commandCapable()) director.available(false);
+    director.release();
+  } else if (edge === 'cancel') director.cancel();
+  else if (voiceHold && holdReady) {
+    if (!commandCapable()) director.available(false);
+    director.press(liveMicOutput?.context?.sampleRate);
+  }
+}
+
+function changeMicRoute() {
+  liveMicUplink?.changeRoute();
+  // The worklet needs the original track. The fallback uses that track
+  // directly, so silence it synchronously, before any async replaceTrack.
+  if (localAudioTrack && !liveMicUplink)
+    localAudioTrack.enabled = !director.hold && mayGoLive() && !!micCheck?.checked;
+  updateMicState();
+}
+
 function sendVoiceUplinkPacket(buffer) {
+  if (!liveMicUplink || !mayGoLive() || !micCheck?.checked || !localAudioTrack?.enabled) return;
+  if (voiceHold) director.available(commandCapable());
+  if (director.hold) {
+    director.packet(buffer);
+    return;
+  }
   if (!voiceUplinkChannel || voiceUplinkChannel.readyState !== 'open') return;
-  if (!mayGoLive() || !micCheck?.checked || !localAudioTrack?.enabled) return;
   // Drop stale frames if the transport queue backs up rather than building latency.
   if (voiceUplinkChannel.bufferedAmount > 8192) return;
   try {
@@ -913,6 +967,7 @@ function createGreenRoomChannel() {
     if (channel !== greenRoomChannel) {
       return;
     }
+    revokeGreenRoom();
     greenRoomChannel = null;
     scheduleGreenRoomRecovery();
   };
@@ -952,7 +1007,19 @@ function clearGreenRoomRecovery() {
   }
 }
 
+function revokeGreenRoom() {
+  director.available(false);
+  cameraCrew = voiceDirector = voiceHold = holdReady = false;
+  greenRoomAdmitted = null;
+  hostMicrophoneAllowed = false;
+  commandStatus = '';
+  clearTimeout(commandStatusTimer);
+  stopMicrophone();
+  updateMicState();
+}
+
 function resetGreenRoomChannel() {
+  revokeGreenRoom();
   clearGreenRoomRecovery();
   clearWaitingBriefing();
   const channel = greenRoomChannel;
@@ -960,6 +1027,18 @@ function resetGreenRoomChannel() {
   if (channel && channel.readyState !== 'closed') {
     channel.close();
   }
+}
+
+// The wake word leaves the ordinary broadcast mic live. Never label it
+// private or carry its cue across a mic, role, channel or Enter transition.
+function canWake() {
+  return voiceDirector && !cameraCrew && !director.hold && mayGoLive() && micCheck?.checked &&
+    localAudioTrack?.readyState === 'live' && localAudioTrack.enabled && !localAudioTrack.muted;
+}
+
+function clearWake() {
+  clearTimeout(wakeTimer);
+  wakeTimer = null;
 }
 
 function handleGreenRoomMessage(raw) {
@@ -971,6 +1050,35 @@ function handleGreenRoomMessage(raw) {
   try {
     message = JSON.parse(raw);
   } catch {
+    return;
+  }
+
+  if (!message) return;
+  if (message.type === 'director') {
+    if (message.action === 'wake' && canWake()) {
+      clearWake();
+      const timer = setTimeout(() => {
+        if (timer !== wakeTimer) return;
+        wakeTimer = null;
+        updateMicState();
+      }, 4000);
+      wakeTimer = timer;
+      updateMicState();
+    } else if (message.action === 'wake-clear') {
+      clearWake();
+      updateMicState();
+    } else if (message.action === 'listen') {
+      if (!commandCapable()) director.available(false);
+      director.listen(message.id, message.press);
+      updateMicState();
+    } else if (message.action === 'cancel' && Number.isInteger(message.id)) {
+      director.cancel(message.id);
+    } else if (message.action === 'status' && voiceHold && typeof message.message === 'string') {
+      commandStatus = message.message.slice(0, 160);
+      clearTimeout(commandStatusTimer);
+      commandStatusTimer = setTimeout(() => { commandStatus = ''; updateMicState(); }, 5000);
+      updateMicState();
+    }
     return;
   }
 
@@ -987,10 +1095,24 @@ function handleGreenRoomMessage(raw) {
     sendMicGain();
     sendWebcamState();
     const admitted = message.admitted === true;
-    const micAllowed = message.microphoneAllowed ?? admitted;
+    const crew = message.cameraCrew === true;
+    const micAllowed = message.microphoneAllowed === true ||
+      (message.microphoneAllowed == null && !crew && admitted);
     const holdReason = message.microphoneHoldReason || '';
-    if (greenRoomAdmitted !== admitted || hostMicrophoneAllowed !== micAllowed || microphoneHoldReason !== holdReason) {
-      void applyGreenRoomAdmission(admitted, micAllowed, holdReason);
+    voiceDirector = message.voiceDirector === true;
+    if (!voiceDirector && wakeTimer !== null) updateMicState();
+    voiceHold = message.voiceHold === true;
+    holdReady = message.holdReady === true;
+    if (!voiceHold) {
+      director.available(false);
+      if (commandStatus) {
+        commandStatus = '';
+        updateMicState();
+      }
+    }
+    if (greenRoomAdmitted !== admitted || hostMicrophoneAllowed !== micAllowed ||
+        microphoneHoldReason !== holdReason || cameraCrew !== crew) {
+      void applyGreenRoomAdmission(admitted, micAllowed, holdReason, crew);
     }
   }
 }
@@ -1209,11 +1331,14 @@ function appendBriefingSection(container, title, text, bulleted) {
  * Admission controls microphone routing and the waiting-room banner.
  * Webcam capture and sending are independently controlled by the checkbox.
  */
-async function applyGreenRoomAdmission(admitted, microphoneAllowed = admitted, holdReason = '') {
+async function applyGreenRoomAdmission(admitted, microphoneAllowed = admitted, holdReason = '', crew = false) {
   const previouslyAllowed = mayGoLive();
+  const enableCrew = crew && !cameraCrew && !micPreferenceChanged && !micCheck?.checked;
+  cameraCrew = crew;
   greenRoomAdmitted = admitted;
   hostMicrophoneAllowed = microphoneAllowed;
   microphoneHoldReason = holdReason;
+  if (enableCrew) void setMicEnabled(true);
   if (admitted) clearWaitingBriefing();
   updateGreenRoomBanner();
   updateMicState();
@@ -1223,7 +1348,7 @@ async function applyGreenRoomAdmission(admitted, microphoneAllowed = admitted, h
     return;
   }
 
-  if (!previouslyAllowed && micCheck?.checked) void startMicrophone();
+  if (!enableCrew && !previouslyAllowed && micCheck?.checked) void startMicrophone();
 }
 
 function updateGreenRoomBanner() {
@@ -1433,8 +1558,7 @@ async function startMicrophoneInternal(generation) {
   }
 
   if (localAudioTrack && localAudioTrack.readyState === 'live') {
-    localAudioTrack.enabled = true;
-    localAudioRawStream.getAudioTracks()[0].enabled = true;
+    localAudioTrack.enabled = !!liveMicUplink || !director.hold;
     liveMicUplink?.setActive(true);
     await ensureMicrophoneTrackAttached();
     return;
@@ -1481,20 +1605,39 @@ async function startMicrophoneInternal(generation) {
         try {
           const uplink = await attachMicUplink(liveMicOutput.signal, liveMicOutput.context, sendVoiceUplinkPacket, {
             generation: ((++voiceUplinkGeneration) & 0xffff) || 1,
-            frames: 128
+            frames: 128,
+            failed: () => {
+              if (generation !== microphoneCaptureGeneration) return;
+              director.available(false);
+              liveMicUplink?.close();
+              liveMicUplink = null;
+              void ensureMicrophoneTrackAttached();
+            }
           });
           if (generation !== microphoneCaptureGeneration || !micCheck.checked || !mayGoLive()) {
             uplink?.close();
             if (generation === microphoneCaptureGeneration) stopMicrophone();
             return;
           }
-          liveMicUplink = uplink;
+          if (!voiceUplinkChannel || typeof uplink?.changeRoute !== 'function') uplink?.close();
+          else liveMicUplink = uplink;
         } catch (err) {
           console.warn('Low-latency voice uplink unavailable; falling back to WebRTC audio track.', err);
         }
       }
     }
     localAudioTrack = rawTrack;
+    const captureLost = () => {
+      if (generation !== microphoneCaptureGeneration) return;
+      director.available(false);
+      clearWake();
+      updateMicState();
+    };
+    rawTrack.addEventListener?.('ended', captureLost);
+    rawTrack.addEventListener?.('mute', captureLost);
+    liveMicOutput?.context?.addEventListener('statechange', () => {
+      if (liveMicOutput?.context?.state !== 'running') captureLost();
+    });
     sendMicGain();
     await ensureMicrophoneTrackAttached();
   } catch (err) {
@@ -1518,10 +1661,16 @@ async function ensureMicrophoneTrackAttached() {
     await micTransceiver.sender.replaceTrack(null);
     return;
   }
+  localAudioTrack.enabled = !director.hold;
   await micTransceiver.sender.replaceTrack(localAudioTrack);
 }
 
 function stopMicrophone() {
+  director.available(false);
+  if (wakeTimer !== null) {
+    clearWake();
+    updateMicState();
+  }
   microphoneCaptureGeneration++;
   microphoneStartPromise = null;
   if (micTransceiver && micTransceiver.sender) {
@@ -1543,13 +1692,28 @@ function stopMicrophone() {
 
 function updateMicState() {
   const wanted = !!(micCheck && micCheck.checked);
-  const live = wanted && mayGoLive();
+  const pendingCrew = waitingForCrewRoute();
+  const live = wanted && mayGoLive() && !director.hold;
+  const privateState = director.hold?.phase === 'recording' ? 'PRIVATE transcription · Listening'
+    : director.hold?.phase === 'pending' ? 'PRIVATE · Buffering locally'
+      : director.hold ? 'Voice unavailable · Release Enter' : '';
+  const room = pendingCrew ? 'Mic off · Awaiting private route'
+    : cameraCrew ? (live ? 'Crew only' : 'Crew only · Mic off') : '';
+  if (micRouteLabel) {
+    if (wakeTimer !== null && !canWake()) clearWake();
+    const waking = wakeTimer !== null;
+    micRouteLabel.classList.toggle('is-on-air', waking);
+    micRouteLabel.textContent = waking ? 'Computer · Listening · On air'
+      : privateState || [room, voiceHold && commandStatus].filter(Boolean).join(' · ');
+    micRouteLabel.hidden = !micRouteLabel.textContent;
+  }
+  if (micCheck) micCheck.disabled = pendingCrew;
 
   if (micStateLabel && micCheck) {
-    micStateLabel.textContent = wanted
+    micStateLabel.textContent = privateState || (pendingCrew || (cameraCrew && live) ? room : wanted
       ? (live ? 'Enabled' : microphoneHoldReason === 'story' ? 'Held · off scene'
         : microphoneHoldReason === 'host' ? 'Muted by host' : 'On when admitted')
-      : 'Disabled';
+      : 'Disabled');
   }
   if (audioSelect) {
     audioSelect.disabled = false;
@@ -1559,6 +1723,7 @@ function updateMicState() {
     // Muted is the loud state: a guest needs to be able to tell at a glance that the room cannot
     // hear them, and waiting in the green room is a kind of muted they did not choose - so it reads
     // as muted, in its own colour.
+    micToggleButton.disabled = pendingCrew;
     micToggleButton.classList.toggle('is-muted', !live);
     micToggleButton.classList.toggle('is-held', wanted && !live);
     micToggleButton.setAttribute('aria-pressed', (!live).toString());
@@ -1567,8 +1732,8 @@ function updateMicState() {
     const hostHold = microphoneHoldReason === 'story' ? 'Your microphone is held while you are off scene'
       : microphoneHoldReason === 'host' ? 'Your microphone is muted by the host'
         : 'Your microphone will go live when a cast member brings you in';
-    const label = mayGoLive()
-      ? (live ? 'Mute microphone' : 'Unmute microphone')
+    const label = pendingCrew ? room : mayGoLive()
+      ? (wanted ? 'Mute microphone' : 'Unmute microphone')
       : (wanted
         ? `${hostHold} - click to stay muted after release`
         : `${hostHold} - click to enable after release`);
@@ -1582,7 +1747,8 @@ function updateMicState() {
  * in the green room - not a mute, but a microphone that was never opened.
  */
 function mayGoLive() {
-  return (greenRoomAdmitted ?? (!renderstreaming && !isGreenRoomGuest)) && hostMicrophoneAllowed;
+  return !waitingForCrewRoute() && (greenRoomAdmitted ?? (!renderstreaming && !isGreenRoomGuest)) &&
+    hostMicrophoneAllowed;
 }
 
 /**
@@ -1594,6 +1760,7 @@ async function setMicEnabled(enabled) {
     return;
   }
 
+  if (waitingForCrewRoute()) enabled = false;
   if (!enabled) localMicPreview?.stop();
   micCheck.checked = enabled;
   updateMicState();
@@ -1611,7 +1778,7 @@ async function setMicEnabled(enabled) {
     stopMicrophone();
   } else if (localAudioTrack) {
     localAudioTrack.enabled = false;
-    localAudioRawStream.getAudioTracks()[0].enabled = false;
+    director.available(false);
     liveMicUplink?.setActive(false);
   }
 }
@@ -1807,6 +1974,7 @@ if (micCheck) {
 
 if (micToggleButton) {
   micToggleButton.addEventListener('click', async () => {
+    micPreferenceChanged = true;
     await setMicEnabled(!(micCheck && micCheck.checked));
   });
 }
@@ -1854,8 +2022,9 @@ async function setupAdmission(signal) {
   usernameInput.value = sanitizeUsername(result.identity.username);
   usernameInput.readOnly = isGreenRoomGuest || join.phase !== 'idle';
   if (!isGreenRoomGuest && !micPreferenceChanged) {
-    await setMicEnabled(result.identity.microphoneEnabledByDefault !== false);
+    await setMicEnabled(!waitingForCrewRoute() && result.identity.microphoneEnabledByDefault !== false);
   }
+  if (canPreviewMic()) void localMicPreview?.start();
   // Initialize Chromium's WebRTC engine once, before the click. No offer,
   // device capture or network candidates are needed for this warm-up.
   if (window.requestIdleCallback && window.RTCPeerConnection) {

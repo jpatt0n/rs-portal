@@ -250,6 +250,7 @@ function Access() {
           <div id="statusMessage" className="status toast" aria-live="polite" hidden />
 
           <div id="connectedTools" className="connected-tools" hidden>
+            <span id="micRouteLabel" role="status" hidden />
             <button
               id="statsToggle"
               className="connected-icon-button"

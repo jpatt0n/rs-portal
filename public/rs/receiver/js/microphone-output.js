@@ -63,24 +63,31 @@ export function createMicrophoneOutput(stream, initial, notify, { destination = 
 
 // Streams gain-scaled mono microphone frames from an existing AudioContext to the
 // unreliable voice-uplink data channel with 5 ms framing and zero MediaStreamDestination buffering.
-export async function attachMicUplink(signal, context, onPacket, { generation = 1, frames = 240 } = {}) {
+export async function attachMicUplink(signal, context, onPacket, { generation = 1, frames = 240, failed } = {}) {
   if (!signal || !context?.audioWorklet || typeof AudioWorkletNode !== 'function') return null;
-  await context.audioWorklet.addModule(new URL('./mic-uplink.js', import.meta.url).href);
+  await context.audioWorklet.addModule(new URL('./mic-uplink.js?route=1', import.meta.url).href);
   const node = new AudioWorkletNode(context, 'rs-mic-uplink', {
     numberOfInputs: 1,
     numberOfOutputs: 0,
     channelCount: 1,
     channelCountMode: 'explicit',
-    processorOptions: { generation, frames }
+    processorOptions: { generation, frames, route: 0 }
   });
   let closed = false;
-  node.port.onmessage = event => {
-    if (!closed && event.data) onPacket(event.data);
+  node.onprocessorerror = () => { if (!closed) failed?.(); };
+  let route = 0;
+  node.port.onmessage = ({ data }) => {
+    // Discard queued work from an earlier route, including private speech
+    // delivered by the worklet after the physical key has been released.
+    if (!closed && data?.route === route) onPacket(data.buffer);
   };
   signal.connect(node);
   return {
+    changeRoute() {
+      if (!closed) node.port.postMessage({ route: ++route });
+    },
     setActive(active) {
-      if (!closed) node.port.postMessage({ active: Boolean(active) });
+      if (!closed) node.port.postMessage({ active: Boolean(active), route: ++route });
     },
     close() {
       if (closed) return;

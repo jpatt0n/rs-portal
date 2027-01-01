@@ -319,6 +319,26 @@ body[data-state="waiting"] .status {
   z-index: 4;
 }
 
+#micRouteLabel {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  width: max-content;
+  max-width: min(340px, calc(100vw - 36px));
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(5, 7, 10, .94);
+  color: #a4f2d5;
+  font: 600 12px/1.4 system-ui, sans-serif;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+#micRouteLabel.is-on-air {
+  background: #9e2730;
+  color: white;
+}
+
 .connected-tools .ghost-button {
   position: static;
 }

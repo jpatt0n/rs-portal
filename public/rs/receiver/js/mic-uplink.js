@@ -13,9 +13,15 @@ class MicUplinkProcessor extends AudioWorkletProcessor {
     this.active = true;
     this.buf = new Float32Array(this.frames);
     this.pos = 0;
+    // A cached, older output module expects the original unwrapped packet.
+    this.route = opts.route;
     this.port.onmessage = event => {
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
+      if (Number.isInteger(msg.route)) {
+        this.route = msg.route;
+        this.pos = 0;
+      }
       if (typeof msg.active === 'boolean') {
         if (msg.active && !this.active) {
           this.generation = (this.generation + 1) & 0xffff || 1;
@@ -43,7 +49,7 @@ class MicUplinkProcessor extends AudioWorkletProcessor {
           const s = Math.max(-1, Math.min(1, this.buf[j]));
           pcm[j] = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
         }
-        this.port.postMessage(buffer, [buffer]);
+        this.port.postMessage(this.route === undefined ? buffer : { buffer, route: this.route }, [buffer]);
         this.pos = 0;
       }
     }

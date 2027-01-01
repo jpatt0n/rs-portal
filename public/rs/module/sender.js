@@ -110,6 +110,7 @@ export class Sender extends LocalInputManager {
           (this._isManipulatingPointer() || this._hasMouseButtons())) this.releaseInputCapture();
     };
     this._onVideoPointerEnterHandler = () => this.syncInputFocus();
+    this.onMainEnter = null;
     this._onKeyEventHandler = this._onKeyEvent.bind(this);
     this._onGamepadEventHandler = this._onGamepadEvent.bind(this);
     this._onTouchEventHandler = this._onTouchEvent.bind(this);
@@ -286,7 +287,10 @@ export class Sender extends LocalInputManager {
     if (pointerId !== null && this._elem.hasPointerCapture?.(pointerId))
       this._elem.releasePointerCapture(pointerId);
     // The ordered input stream must cancel gestures before sending neutral buttons.
-    if (captured) this.onInputCaptureChanged?.(false);
+    if (captured) {
+      this.onMainEnter?.('cancel');
+      this.onInputCaptureChanged?.(false);
+    }
     this.releaseAllInputs();
     this._releaseCameraPointerLock();
   }
@@ -348,6 +352,8 @@ export class Sender extends LocalInputManager {
     this.onPointerScreenEdgeChanged?.(edge);
   }
   _onKeyEvent(event) {
+    // A real release can follow a synthetic blur snapshot outside the video.
+    if (event.type === 'keyup' && event.code === 'Enter') this.onMainEnter?.('up');
     if (!this._inputCaptured && event.type === 'keydown') this.syncInputFocus();
     if (!this._inputCaptured) return;
     // Alt-Tab can leave a keydown arriving after blur, with its keyup going to another app.
@@ -368,6 +374,8 @@ export class Sender extends LocalInputManager {
     }
     if(event.type == 'keydown') {
       if(!event.repeat) { // StateEvent
+        if (event.code === 'Enter' && !event.shiftKey && !event.altKey && !event.ctrlKey && !event.metaKey &&
+            !event.isComposing && !this._pressedKeys.has(code)) this.onMainEnter?.('down');
         this._pressedKeys.add(code);
         if (code === 'KeyQ' || code === 'KeyE') this._updatePointerLock();
         this.keyboard.queueEvent({ type: 'keydown', code: code });
