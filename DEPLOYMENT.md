@@ -15,7 +15,7 @@ diff. Update `src/pages/Access.tsx` separately for markup changes.
 
 ## Runtime updates
 
-The deployed portal serves static assets and one PHP status endpoint. Node runs in the build workflow and the local Vite server. The streaming origin and standalone server come from UnityRenderStreaming. Keep both `.nvmrc` files in sync. After the [December 2026 Node security update](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability), restart development servers and rebuild any executable with the patched runtime. Publishing this portal alone cannot update a running show host.
+The deployed portal serves static assets, the PHP status endpoint and a signed Twitch webhook. Node runs in the build workflow and the local Vite server. The streaming origin and standalone server come from UnityRenderStreaming. Keep both `.nvmrc` files in sync. After the [December 2026 Node security update](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability), restart development servers and rebuild any executable with the patched runtime. Publishing this portal alone cannot update a running show host.
 
 ## Build locally
 1. Use the Node release in `.nvmrc` and install the lockfile.
@@ -77,7 +77,7 @@ The host needs PHP 8.1 or later with cURL, HTTPS and a writable private folder.
 Use a separate confidential Twitch website application for the portal. Its
 [client credentials grant](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow)
 only needs an app token to read [Get Streams](https://dev.twitch.tv/docs/api/reference/#get-streams).
-Keep the show account, EventSub and chat login separate.
+The digest also uses this website app for its two stream events. Keep the show's own EventSub and chat login separate.
 
 Store `.rs-helix/client.json` one directory above the document root, accessible to
 the PHP owner only (directory 0700, file 0600). The JSON object has two string
@@ -97,6 +97,11 @@ and Chromium available, set `CHROMIUM_PATH` and run `node tests/home-ui.cjs`
 after the build to exercise desktop and mobile status transitions. Verify both
 hostnames respond with JSON containing only `status` and `checkedAt` on success.
 The website does not send anything to Twitch chat.
+
+## Model request mail
+
+Deploy the [private digest worker](digest/README.md) separately from the portal build.
+Only the signed Twitch receiver belongs in the public tree. Never sync the private directory to the website.
 
 ## Audience catalog
 
