@@ -4,6 +4,11 @@ const path=require("node:path")
 const fs=require("node:fs")
 
 ;(async()=>{
+  const iconFile=p=>fs.readFileSync(path.join('dist',p))
+  const iconVersion=require('node:crypto').createHash('sha256').update(iconFile('favicon.svg')).digest('hex').slice(0,12)
+  assert.deepEqual(iconFile('favicon.ico'),iconFile('rs/images/favicon.ico'))
+  const touch=iconFile('apple-touch-icon.png')
+  assert.deepEqual([touch.readUInt32BE(16),touch.readUInt32BE(20)],[180,180])
   const browser=await chromium.launch({executablePath:process.env.CHROMIUM_PATH,headless:true})
   try {
     for(const width of [1360,375,320]){
@@ -35,12 +40,18 @@ const fs=require("node:fs")
       }
       await confirm('LIVE')
       const icon=page.locator('link[rel="icon"]')
-      assert.equal(await icon.getAttribute('href'),'/assets/hostbot-v3-f77cde32792e.svg')
+      assert.equal(await icon.getAttribute('href'),'/favicon.svg?v='+iconVersion)
+      assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute('href'),'/apple-touch-icon.png?v='+iconVersion)
       assert.equal(await icon.evaluate(async el=>{
-        const img=new Image(16,16)
-        img.src=el.href
-        await img.decode()
-        return img.naturalWidth>0 && img.naturalHeight>0
+        // Playwright drops bare favicon.ico requests before the fixture route.
+        // A query lets the route serve the same built file by pathname.
+        for(const src of [el.href,'/favicon.svg','/favicon.ico?check','/rs/images/favicon.ico?check','/apple-touch-icon.png']){
+          const img=new Image(16,16)
+          img.src=src
+          try{await img.decode()}catch{throw Error('Failed to decode '+src)}
+          if(!img.naturalWidth||!img.naturalHeight)return false
+        }
+        return true
       }),true)
       const models=page.locator('a[href="/models/"]')
       assert.equal(await models.count(),1)

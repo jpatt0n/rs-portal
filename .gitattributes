@@ -10,3 +10,6 @@ public/rs/**/*.css text eol=lf
 
 # Preserve the vendored bytes from the receiver lockfile.
 public/rs/vendor/* -text -eol
+
+# The shared icon URL uses the first 12 digits of the SVG's byte digest.
+public/favicon.svg -text -eol
