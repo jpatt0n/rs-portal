@@ -5,13 +5,12 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { CONTACT_EMAIL, SOCIAL_LINKS, TWITCH_URL } from "@/data/links"
-import { useTwitchLiveStatus } from "@/lib/twitch"
+import { type LiveStatus, useTwitchLiveStatus } from "@/lib/twitch"
 
-const STATUS_COPY: Record<string, string> = {
-  live: "Live now",
-  offline: "Offline right now",
-  checking: "Checking live status",
-  disabled: "",
+const STATUS_COPY: Record<LiveStatus, string> = {
+  live: "LIVE",
+  offline: "OFFLINE",
+  checking: "Checking…",
   error: "Status unavailable",
 }
 
@@ -20,7 +19,7 @@ const SOCIAL_ICONS: Record<string, string> = {
   YouTube: "/assets/brand-icons/youtube.svg",
   Instagram: "/assets/brand-icons/instagram.svg",
   Facebook: "/assets/brand-icons/facebook.svg",
-  Twitter: "/assets/brand-icons/x.svg",
+  X: "/assets/brand-icons/x.svg",
 }
 
 const HERO_IMAGES = [
@@ -48,7 +47,7 @@ const HERO_IMAGES = [
 ]
 
 function Home() {
-  const status = useTwitchLiveStatus("renderedsenseless")
+  const status = useTwitchLiveStatus()
   const discordLink = SOCIAL_LINKS[0]
   const [heroIndex, setHeroIndex] = useState(0)
 
@@ -116,7 +115,7 @@ function Home() {
             <div className="flex flex-wrap gap-3 animate-fade-up [animation-delay:320ms]">
               <Button asChild size="lg">
                 <a href={TWITCH_URL} target="_blank" rel="noreferrer">
-                  Watch on Twitch
+                  {status === "live" ? "Watch live on Twitch" : "Watch on Twitch"}
                 </a>
               </Button>
               <Button asChild variant="secondary" size="lg">
@@ -125,19 +124,6 @@ function Home() {
                 </a>
               </Button>
             </div>
-            {status !== "disabled" && (
-              <div className="flex items-center gap-3 text-sm text-white/60 animate-fade-up [animation-delay:420ms]">
-                <span
-                  className={`h-2.5 w-2.5 rounded-full ${
-                    status === "live"
-                      ? "bg-emerald-400 animate-pulse-glow"
-                      : "bg-white/30"
-                  }`}
-                />
-                <span>{STATUS_COPY[status]}</span>
-                {status === "live" && <Badge variant="live">LIVE</Badge>}
-              </div>
-            )}
           </div>
 
           <div className="flex flex-col gap-6">
@@ -163,9 +149,21 @@ function Home() {
                     />
                     <p className="text-sm font-semibold">Twitch</p>
                   </div>
-                  <Badge variant={status === "live" ? "live" : "outline"}>
-                    {status === "live" ? "LIVE" : "OFFLINE"}
+                  <Badge role="status" variant={status === "live" ? "live" : "outline"}>
+                    {STATUS_COPY[status]}
                   </Badge>
+                </a>
+                <a
+                  href="/models/"
+                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm transition hover:border-white/30 hover:bg-white/10"
+                >
+                  <span className="flex items-center gap-3 font-semibold">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
+                      <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5" />
+                    </svg>
+                    Audience models
+                  </span>
+                  <span className="font-semibold text-[#65da97]">Browse →</span>
                 </a>
               </CardContent>
             </Card>

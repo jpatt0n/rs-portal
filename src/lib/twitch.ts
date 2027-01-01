@@ -1,64 +1,59 @@
 import { useEffect, useState } from "react"
 
-export type LiveStatus = "disabled" | "checking" | "live" | "offline" | "error"
+export type LiveStatus = "checking" | "live" | "offline" | "error"
 
-const ENABLED = import.meta.env.VITE_TWITCH_STATUS === "true"
-const OVERRIDE = import.meta.env.VITE_TWITCH_LIVE_OVERRIDE as
-  | "live"
-  | "offline"
-  | "disabled"
-  | undefined
-
-const clientId = import.meta.env.VITE_TWITCH_CLIENT_ID
-const accessToken = import.meta.env.VITE_TWITCH_ACCESS_TOKEN
-
-function initialStatus(): LiveStatus {
-  if (!ENABLED) return "disabled"
-  if (OVERRIDE === "live" || OVERRIDE === "offline") return OVERRIDE
-  return clientId && accessToken ? "checking" : "disabled"
-}
-
-export function useTwitchLiveStatus(channel: string) {
-  const [status, setStatus] = useState<LiveStatus>(initialStatus)
+export function useTwitchLiveStatus() {
+  const [status, setStatus] = useState<LiveStatus>("checking")
 
   useEffect(() => {
-    if (initialStatus() !== "checking") return
+    let pending: AbortController | undefined
+    let timer: number | undefined
 
-    let cancelled = false
+    function stop() {
+      window.clearTimeout(timer)
+      pending?.abort()
+      pending = undefined
+    }
 
-    async function loadStatus() {
+    async function refresh() {
+      stop()
+      if (document.hidden) return
+
+      const request = new AbortController()
+      pending = request
+      const timeout = window.setTimeout(() => request.abort(), 18_000)
+      let next: LiveStatus = "error"
       try {
-        const response = await fetch(
-          `https://api.twitch.tv/helix/streams?user_login=${channel}`,
-          {
-            headers: {
-              "Client-ID": clientId,
-              Authorization: `Bearer ${accessToken}`,
-            },
+        const response = await fetch("/twitch-status.php", {
+          cache: "no-store",
+          signal: request.signal,
+        })
+        if (response.ok) {
+          const body: unknown = await response.json()
+          if (body && typeof body === "object" && "status" in body &&
+              (body.status === "live" || body.status === "offline")) {
+            next = body.status
           }
-        )
-
-        if (!response.ok) {
-          throw new Error("Twitch status request failed")
-        }
-
-        const data = (await response.json()) as { data?: unknown[] }
-        if (!cancelled) {
-          setStatus(data?.data?.length ? "live" : "offline")
         }
       } catch {
-        if (!cancelled) {
-          setStatus("error")
+        // Network failures, timeouts and invalid responses leave the status unknown.
+      } finally {
+        window.clearTimeout(timeout)
+        if (pending === request) {
+          pending = undefined
+          setStatus(next)
+          timer = window.setTimeout(refresh, next === "error" ? 15_000 : 30_000)
         }
       }
     }
 
-    loadStatus()
-
+    void refresh()
+    document.addEventListener("visibilitychange", refresh)
     return () => {
-      cancelled = true
+      document.removeEventListener("visibilitychange", refresh)
+      stop()
     }
-  }, [channel])
+  }, [])
 
   return status
 }

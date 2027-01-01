@@ -15,7 +15,7 @@ diff. Update `src/pages/Access.tsx` separately for markup changes.
 
 ## Runtime updates
 
-The deployed portal is static. Node runs in the build workflow and the local Vite server. The streaming origin and standalone server come from UnityRenderStreaming. Keep both `.nvmrc` files in sync. After the [December 2026 Node security update](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability), restart development servers and rebuild any executable with the patched runtime. Publishing this portal alone cannot update a running show host.
+The deployed portal serves static assets and one PHP status endpoint. Node runs in the build workflow and the local Vite server. The streaming origin and standalone server come from UnityRenderStreaming. Keep both `.nvmrc` files in sync. After the [December 2026 Node security update](https://nodejs.org/en/blog/vulnerability/december-2026-json-parse-vulnerability), restart development servers and rebuild any executable with the patched runtime. Publishing this portal alone cannot update a running show host.
 
 ## Build locally
 1. Use the Node release in `.nvmrc` and install the lockfile.
@@ -71,10 +71,39 @@ release's `receiver/js/microphone-output.js` and `receiver/js/mic-recorder.js` r
 The directory hash changes whenever the receiver's bytes change.
 
 ## Twitch live status
-The live status widget is ready but disabled by default. Copy `.env.example` to `.env`
-for local testing and set:
-- `VITE_TWITCH_STATUS=true`
-- `VITE_TWITCH_CLIENT_ID=...`
-- `VITE_TWITCH_ACCESS_TOKEN=...`
 
-For production, use a server-side token endpoint to avoid exposing secrets in the client.
+The Twitch row in Broadcast Portal reads `/twitch-status.php` on the same origin.
+The host needs PHP 8.1 or later with cURL, HTTPS and a writable private folder.
+Use a separate confidential Twitch website application for the portal. Its
+[client credentials grant](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#client-credentials-grant-flow)
+only needs an app token to read [Get Streams](https://dev.twitch.tv/docs/api/reference/#get-streams).
+Keep the show account, EventSub and chat login separate.
+
+Store `.rs-helix/client.json` one directory above the document root, accessible to
+the PHP owner only (directory 0700, file 0600). The JSON object has two string
+fields, `id` and `secret`. Never put those values in Vite variables, Git, web
+pages or build artifacts. The host creates its private `status.json` cache here.
+When rotating the app, replace the private credential file and remove that cache.
+
+Each visible page checks on load, every 30 seconds and when returning to the tab.
+The endpoint shares one result for 25 seconds across viewers. It renews the app
+token shortly before expiry and retries once on HTTP 401. A valid empty
+stream list means offline. A missing credential, invalid response or outage
+returns HTTP 503 and the portal shows “Status unavailable”. A local Vite server
+does not run PHP, so this is also the expected local state without a mock.
+
+Run `php tests/twitch-status.php` to check the offline fixtures. With Playwright Core
+and Chromium available, set `CHROMIUM_PATH` and run `node tests/home-ui.cjs`
+after the build to exercise desktop and mobile status transitions. Verify both
+hostnames respond with JSON containing only `status` and `checkedAt` on success.
+The website does not send anything to Twitch chat.
+
+## Audience catalog
+
+The `/models/` link is a full page navigation to a separate static directory.
+Publish it from Lawgiven's `Tools/Broadcast/ModelGuide` after its export and
+browser checks. Preserve that directory when updating the portal. It references
+the portal logo and HUD font under `/assets/`. Verify a search and copied
+command, the Broadcast Portal link, the Twitch state and the X link to
+[HostbotRS](https://x.com/HostbotRS) after deployment. The Unity `!models`
+handler ships with the show build independently.

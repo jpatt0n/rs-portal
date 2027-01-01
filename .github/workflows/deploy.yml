@@ -74,3 +74,4 @@ jobs:
             **/src/**
             **/public/assets/.DS_Store
             rs/releases/**
+            models/**

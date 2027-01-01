@@ -22,8 +22,8 @@ export const SOCIAL_LINKS = [
     description: "Announcements",
   },
   {
-    label: "Twitter",
-    href: "https://twitter.com/RenderSenseTV",
+    label: "X",
+    href: "https://x.com/HostbotRS",
     description: "Live chatter",
   },
 ]

@@ -34,5 +34,5 @@
 
 ## Deployment + runtime context
 - Use the Node release in `.nvmrc`, `npm ci --ignore-scripts`, `npm run lint` and `npm run build`. A push to main deploys the receiver release before the site. See `DEPLOYMENT.md`.
-- The portal is static hosting; the signaling/WebRTC server runs on the Azure VM (reverse-proxied at `stream.renderedsenseless.com`).
+- The portal is a static build with one PHP endpoint for public Twitch status. Keep its credentials above the document root. The signaling/WebRTC server runs on the Azure VM (reverse-proxied at `stream.renderedsenseless.com`).
 - The Unity app (Lawgiven) is the RenderStreaming host that the portal connects to via WebRTC.
