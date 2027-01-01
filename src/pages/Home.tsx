@@ -155,15 +155,20 @@ function Home() {
                 </a>
                 <a
                   href="/models/"
-                  className="flex items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm transition hover:border-white/30 hover:bg-white/10"
+                  className="flex min-h-12 items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/5 px-4 py-3 text-sm transition hover:border-white/30 hover:bg-white/10"
                 >
-                  <span className="flex items-center gap-3 font-semibold">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" aria-hidden="true">
-                      <path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5" />
+                  <div className="flex items-center gap-3">
+                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" fill="#65da97" aria-hidden="true">
+                      <path
+                        fillRule="evenodd"
+                        d="M4 7.1A5.5 5.5 0 1 1 13.6 11c3.9 1.5 6.7.5 9-1.5.7 1.8.8 3.6.4 5.4-.9 4.2-4.2 7-9.1 7H10a7.4 7.4 0 0 1-7.5-7.1c0-1.4.8-2.7 2.7-3.7l-.7-1A5 5 0 0 1 .3 7.4c-.3-.7 0-1.1.9-1L4 7.1Zm5.2-.5a1.3 1.3 0 1 0-2.6 0 1.3 1.3 0 0 0 2.6 0Zm.1 8.9c1.7 4.3 8.4 3.5 9.7-1.5-3.5 1.9-6.1.2-9.7 1.5Z"
+                      />
                     </svg>
-                    Audience models
+                    <p className="font-semibold text-white/90">Models</p>
+                  </div>
+                  <span className="text-xs uppercase tracking-[0.2em] text-white/50">
+                    BECOME
                   </span>
-                  <span className="font-semibold text-[#65da97]">Browse →</span>
                 </a>
               </CardContent>
             </Card>

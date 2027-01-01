@@ -34,7 +34,27 @@ const fs=require("node:fs")
         assert.equal(await badge.textContent(),copy)
       }
       await confirm('LIVE')
-      assert.equal(await page.locator('a[href="/models/"]').count(),1)
+      const icon=page.locator('link[rel="icon"]')
+      assert.equal(await icon.getAttribute('href'),'/assets/hostbot-v3-f77cde32792e.svg')
+      assert.equal(await icon.evaluate(async el=>{
+        const img=new Image(16,16)
+        img.src=el.href
+        await img.decode()
+        return img.naturalWidth>0 && img.naturalHeight>0
+      }),true)
+      const models=page.locator('a[href="/models/"]')
+      assert.equal(await models.count(),1)
+      assert.equal(await models.getByText('Models',{exact:true}).count(),1)
+      assert.ok(await models.evaluate(el=>el.getBoundingClientRect().height<=52))
+      assert.equal(await models.locator('svg[aria-hidden="true"]').getAttribute('fill'),'#65da97')
+      const action=models.getByText('BECOME',{exact:true})
+      const actionStyle=el=>{
+        const css=getComputedStyle(el)
+        return [css.fontSize,css.fontWeight,css.color,css.letterSpacing,css.textTransform]
+      }
+      assert.deepEqual(await action.evaluate(actionStyle),await page.getByText('WATCH',{exact:true}).evaluate(actionStyle))
+      assert.ok(await models.evaluate(el=>el.scrollWidth<=el.clientWidth))
+      assert.ok(await action.evaluate(el=>el.getBoundingClientRect().left>el.previousElementSibling.getBoundingClientRect().right))
       assert.equal(await page.locator('a[href="https://x.com/HostbotRS"]').count(),1)
       assert.equal(await page.getByText('Watch live on Twitch').count(),1)
       status='offline'
@@ -57,7 +77,10 @@ const fs=require("node:fs")
       assert.deepEqual(calls,['live','offline','down','bad','live'])
       assert.deepEqual(errors,[])
       console.log('Portal passed',width,calls)
-      if(process.argv[2])await page.screenshot({path:path.join(process.argv[2],'Portal-'+width+'.png'),fullPage:true,animations:"disabled"})
+      if(process.argv[2]){
+        await page.screenshot({path:path.join(process.argv[2],'Portal-'+width+'.png'),fullPage:true,animations:"disabled"})
+        await models.screenshot({path:path.join(process.argv[2],'Models-'+width+'.png'),animations:"disabled"})
+      }
       await page.close()
     }
   } finally {await browser.close()}
